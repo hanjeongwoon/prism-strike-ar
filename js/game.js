@@ -5,6 +5,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const now = () => performance.now();
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
+const V3w = () => window.View3D;
 const V3 = () => window.View3D?.ready && Game.on ? window.View3D : null;
 const wrap = a => ((a + 540) % 360) - 180;
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('przm.' + k)) ?? d } catch { return d } }, set(k, v) { try { localStorage.setItem('przm.' + k, JSON.stringify(v)) } catch { } } };
@@ -432,6 +433,7 @@ function openLoadout(ms) {
   S.picks = store.get('picks', ['pulse', 'saber']).filter(id => WMAP[id]).slice(0, 2);
   gridCat = '전체';
   $('#b-lo-back').classList.toggle('hide', !S.solo);
+  $('#xr-opt').classList.toggle('hide', !(S.solo && window.View3D?.xrOk)); $('#xr-on').checked = store.get('xr', true);
   clearInterval(loTimer);
   loEnd = ms ? now() + ms : 0;
   renderLoadoutTimer();
@@ -451,9 +453,18 @@ function sendLoadout() {
   if (!S.picks.length) S.picks = ['pulse', 'saber'];
   S.sentLoadout = true; Net.send({ t: 'loadout', w: S.picks }); renderLoadout();
 }
+$('#xr-on').onchange = e => store.set('xr', e.target.checked);
 $('#b-ready').onclick = async () => {
   audio();
-  if (S.solo) { await Game.askMotion(); Game.start('solo', 3500); setTimeout(() => Game.go(0), 3500); }
+  if (S.solo) {
+    const v = window.View3D;
+    if (v?.xrOk && store.get('xr', true)) {
+      // 안드로이드: 실제 공간 추적 AR
+      const ok = await v.startXR(t => Game.frame(t), () => { if (Game.on) leaveAll(); });
+      if (ok) { Game.start('solo', 3500); setTimeout(() => Game.go(0), 3500); return; }
+    }
+    await Game.askMotion(); Game.start('solo', 3500); setTimeout(() => Game.go(0), 3500);
+  }
   else sendLoadout();
 };
 
@@ -519,7 +530,7 @@ const Game = {
     this.setBanner('3', ms);
     const cd = now() + ms; this.cdEnd = cd;
     const ld = $('#loading');
-    const camOk = await this.camOn();
+    const camOk = V3w()?.xr ? true : await this.camOn();
     if (kind === 'multi') {
       if (!camOk) { ld.classList.remove('hide'); $('#load-t').textContent = '카메라를 켤 수 없어요. 브라우저 설정에서 카메라를 허용해 주세요. (상대를 맞히려면 카메라가 필요해요)'; }
       else if (!this.model) {
@@ -529,7 +540,8 @@ const Game = {
       }
     } else { ld.classList.add('hide'); this.initSoloView(); }
     if (window.View3D) { View3D.start(kind); View3D.setWeapon(this.cur().w); }
-    if (!this.raf) { this.last = now(); this.raf = requestAnimationFrame(t => this.frame(t)); }
+    if (!this.raf && !V3w()?.xr) { this.last = now(); this.raf = requestAnimationFrame(t => this.frame(t)); }
+    if (V3w()?.xr) this.last = now();
     if (kind === 'multi') this.detect();
   },
   go(ms) {
@@ -817,7 +829,7 @@ const Game = {
     if (this.endAt && this.kind === 'solo' && t > this.endAt) this.soloOver(false);
     if (v3) { v3.beam(this.beamOn, this.cur()?.w); if (this.kind === 'solo') v3.syncDrones(this.drones, t); v3.render(t); }
     this.draw(t); this.hud(t);
-    this.raf = requestAnimationFrame(tt => this.frame(tt));
+    if (!V3w()?.xr) this.raf = requestAnimationFrame(tt => this.frame(tt));
   },
   draw(t) {
     ctx.clearRect(0, 0, W, H);

@@ -339,8 +339,12 @@ let held = null, heldId = '', kick = 0, swing = 0, swingDir = 1, throwHide = 0, 
 const droneMeshes = new Map();
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 let manualYaw = 0, manualPitch = 0, useGyro = false, active = false, mode = 'solo', camVideo = false;
+// ---------- WebXR AR (안드로이드 ARCore): 실제 화각과 위치·회전을 추적 ----------
+let xrOk = false, xrOn = false, xrSession = null, xrFrameCb = null;
+navigator.xr?.isSessionSupported?.('immersive-ar').then(v => { xrOk = !!v; }).catch(() => { });
 
-function dirFrom(yaw, pitch, dist) { const y = yaw * D2R, p = pitch * D2R; return new THREE.Vector3(Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p)).multiplyScalar(dist); }
+function dirFrom(yaw, pitch, dist) { const y = yaw * D2R, p = pitch * D2R; return new THREE.Vector3(Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p)).multiplyScalar(dist).add(xrOn ? xrOrigin : ZERO); }
+const ZERO = new THREE.Vector3(), xrOrigin = new THREE.Vector3();
 function muzzleWorld(out) { if (held) held.userData.muzzle.getWorldPosition(out); else out.set(0, -.3, -.5).applyQuaternion(camera.quaternion).add(camera.position); return out; }
 function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camera.quaternion).add(camera.position); }
 
@@ -350,14 +354,31 @@ const View3D = {
   get yaw() { const f = tmpV.set(0, 0, -1).applyQuaternion(camera.quaternion); return (Math.atan2(f.x, -f.z) / D2R + 360) % 360; },
   get pitch() { const f = tmpV.set(0, 0, -1).applyQuaternion(camera.quaternion); return Math.asin(Math.max(-1, Math.min(1, f.y))) / D2R; },
   start(m) {
-    mode = m; active = true; canvas.style.display = 'block'; resize();
+    mode = m; active = true; canvas.style.display = xrOn ? 'none' : 'block'; resize();
     if (!vtex && video.srcObject) { vtex = new THREE.VideoTexture(video); vtex.colorSpace = THREE.SRGBColorSpace; }
     camVideo = !!video.srcObject;
-    scene.background = camVideo ? vtex : null; arena.visible = !camVideo; fitVideo();
+    scene.background = camVideo && !xrOn ? vtex : null; arena.visible = !camVideo && !xrOn; fitVideo();
     video.addEventListener('loadedmetadata', fitVideo);
     useGyro = false; ori.has = false;
   },
-  stop() { active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
+  stop() { if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
+  get xrOk() { return xrOk; },
+  get xr() { return xrOn; },
+  // 버튼을 누른 바로 그 순간에 불러야 해요 (브라우저 규칙)
+  startXR(onFrame, onEnd) {
+    if (!xrOk) return Promise.resolve(false);
+    const root = document.getElementById('s-game');
+    return navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local'], optionalFeatures: ['dom-overlay'], domOverlay: { root } })
+      .then(async ses => {
+        renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local');
+        await renderer.xr.setSession(ses);
+        xrSession = ses; xrOn = true; xrFrameCb = onFrame; root.classList.add('xr');
+        canvas.style.display = 'none'; scene.background = null; arena.visible = false;
+        renderer.setAnimationLoop(t => xrFrameCb?.(t));
+        ses.addEventListener('end', () => { xrOn = false; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); onEnd?.(); });
+        return true;
+      }).catch(() => false);
+  },
   setLook(yaw, pitch) { manualYaw = yaw; manualPitch = pitch; },
   setWeapon(w) {
     if (heldId === w.id) return;
@@ -423,9 +444,10 @@ const View3D = {
     if (!active) return;
     const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now;
     // 시점
-    if (ori.has) { useGyro = true; orientQuat(qTarget); qOri.slerp(qTarget, .5); camera.quaternion.copy(qOri); }
+    if (xrOn) { useGyro = true; camera.updateMatrixWorld(true); } // AR이 카메라 위치·회전을 직접 줘요
+    else if (ori.has) { useGyro = true; orientQuat(qTarget); qOri.slerp(qTarget, .5); camera.quaternion.copy(qOri); }
     else { camera.rotation.set(manualPitch * D2R, -manualYaw * D2R, 0, 'YXZ'); }
-    camera.updateMatrixWorld();
+    if (!xrOn) camera.updateMatrixWorld();
     // 무기 애니메이션
     if (held) {
       const w = held.userData.w, bob = Math.sin(now / 420) * .006, melee = w.fire === 'melee';
@@ -462,7 +484,7 @@ const View3D = {
     } else if (beamMesh) beamMesh.visible = false;
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
-    composer.render();
+    if (xrOn) renderer.render(scene, camera); else composer.render();
   },
 };
 let beamColor = null;
