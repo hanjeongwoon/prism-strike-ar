@@ -150,3 +150,4 @@ button:disabled{opacity:.45;cursor:default}
 .pad span{position:absolute;top:-24px;left:0;right:0;text-align:center;font-size:13px;font-weight:700;text-shadow:0 1px 3px #000}
 .pad i{position:absolute;left:50%;top:50%;width:38%;height:38%;margin:-19% 0 0 -19%;border-radius:50%;background:var(--ac);border:3px solid #fff8;box-shadow:0 0 18px var(--ac)}
 .add{border-color:var(--b);color:var(--b)}
+.sens{position:absolute;right:14px;bottom:calc(16px + min(44vw,180px) + 30px + env(safe-area-inset-bottom));min-height:36px;font-size:13px;padding:0 12px;background:#000a;border-color:#fff3}

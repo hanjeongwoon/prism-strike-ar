@@ -309,7 +309,23 @@ function flash(pos, color, r = 1, life = 350) {
   m.position.copy(pos); scene.add(m);
   fx.push({ o: m, t: performance.now(), life, upd(k) { m.scale.setScalar(r * (.3 + k * 1.4)); m.material.opacity = 1 - k; } });
 }
-const beamGeo = cyl(1, 1, 1, 8); beamGeo.translate(0, .5, 0); beamGeo.rotateX(-Math.PI / 2);
+const beamGeo = cyl(1, 1, 1, 8); beamGeo.translate(0, .5, 0); beamGeo.rotateX(Math.PI / 2); // lookAt은 +Z가 목표를 향해요
+// 날아가는 총알: 빛나는 꼬리 + 밝은 머리
+const headMat = c => new THREE.SpriteMaterial({ map: sparkTex, color: new THREE.Color(c).multiplyScalar(5), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+function tracer(from, to, color, width, speed = 70) {
+  const dist = from.distanceTo(to), life = Math.max(90, dist / speed * 1000), len = Math.min(2.2, dist * .35);
+  const dir = to.clone().sub(from).normalize();
+  const tail = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const head = new THREE.Sprite(headMat(color)); head.scale.setScalar(width * 9);
+  const g = new THREE.Group(); g.add(tail); g.add(head); scene.add(g);
+  const p = new THREE.Vector3(), q = new THREE.Vector3();
+  fx.push({ o: g, t: performance.now(), life, upd(k) {
+    p.copy(from).addScaledVector(dir, dist * k);
+    const l = Math.min(len, dist * k); q.copy(p).addScaledVector(dir, -l);
+    tail.position.copy(q); tail.lookAt(p); tail.scale.set(width, width, Math.max(.001, l));
+    head.position.copy(p);
+  } });
+}
 function bolt(from, to, color, width = .012, life = 120) {
   const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   m.position.copy(from); m.lookAt(to); m.scale.set(width, width, from.distanceTo(to)); scene.add(m);
@@ -362,11 +378,14 @@ const View3D = {
   fire(w, dist) {
     kick = 1;
     const from = muzzleWorld(new THREE.Vector3()), to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3());
-    bolt(from, to, w.color, w.dmg >= 40 ? .03 : .014, w.dmg >= 40 ? 180 : 110);
-    flash(from, w.color, .06, 90);
+    const big = w.dmg >= 40 || w.fire === 'charge';
+    tracer(from, to, w.color, big ? .035 : .018, big ? 90 : 70);
+    if (w.id === 'shotgun') for (let i = 0; i < 5; i++) tracer(from, to.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(.6)), w.color, .012, 60);
+    if (big) bolt(from, to, w.color, .01, 160);
+    flash(from, w.color, big ? .035 : .022, 70);
   },
   melee(w, dir) { swing = 1; swingDir = dir ? Math.sign(dir) || 1 : -swingDir; },
-  pad(x, y, on) { padX = x; padY = y; padOn = on; },
+  pad(x, y, on, sens = 1) { padX = x * sens; padY = y * sens; padOn = on; },
   throwIt(w, dist, ms) {
     throwHide = 1;
     const o = throwModel(w); o.scale.setScalar(1.4); scene.add(o);
@@ -407,15 +426,15 @@ const View3D = {
     // 무기 애니메이션
     if (held) {
       const w = held.userData.w, bob = Math.sin(now / 420) * .006, melee = w.fire === 'melee';
-      kick = Math.max(0, kick - dt * 9); swing = Math.max(0, swing - dt * 4); throwHide = Math.max(0, throwHide - dt * 2.2);
+      kick = Math.max(0, kick - dt * 9); swing = Math.max(0, swing - dt * 3.2); throwHide = Math.max(0, throwHide - dt * 2.2);
       const rk = reloadT && now - reloadT < reloadDur ? Math.sin((now - reloadT) / reloadDur * Math.PI) : 0;
       const portrait = W < H;
       held.position.set(portrait ? .12 : .24, (portrait ? -.17 : -.14) + bob - rk * .1 - throwHide * .15, -.38 + kick * .04);
       held.rotation.set(kick * .12 + rk * .5, .04, 0);
       if (melee) {
-        padSX += ((padOn ? padX : 0) - padSX) * Math.min(1, dt * 22); padSY += ((padOn ? padY : 0) - padSY) * Math.min(1, dt * 22);
-        const s = padOn ? 0 : Math.sin(swing * Math.PI);
-        held.rotation.set(-s * 1.2 - padSY * .7, swingDir * s * .9 + padSX * .25, swingDir * s * .6 - padSX * .7);
+        padSX += ((padOn ? padX : 0) - padSX) * Math.min(1, dt * 12); padSY += ((padOn ? padY : 0) - padSY) * Math.min(1, dt * 12);
+        const s = Math.sin(swing * Math.PI) * (padOn ? .55 : 1);
+        held.rotation.set(-s * .9 - padSY * .5, swingDir * s * .6 + padSX * .18, swingDir * s * .5 - padSX * .5);
         held.position.x += -swingDir * s * .12 + padSX * .05 - Math.max(0, padSX) * .08 - .03; held.position.y += padSY * .05 + Math.max(0, padSX) * .04;
       }
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;

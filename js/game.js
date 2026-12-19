@@ -720,7 +720,7 @@ const Game = {
     s.reloadEnd = now() + w.reload * (now() < this.frozenUntil ? 1.5 : 1); s.held = 0; s.burst = 0; V3()?.reload(s.reloadEnd - now());
   },
   swap(i) { if (i === this.slot || !this.slots[i]) return; const s = this.cur(); s.held = 0; s.burst = 0; this.slot = i; V3()?.setWeapon(this.cur().w); this.controls(); },
-  controls() { const m = this.cur()?.w.fire === 'melee'; $('#b-fire').classList.toggle('hide', m); $('#pad').classList.toggle('hide', !m); },
+  controls() { const m = this.cur()?.w.fire === 'melee'; $('#b-fire').classList.toggle('hide', m); $('#pad').classList.toggle('hide', !m); $('#b-sens').classList.toggle('hide', !m); },
   swingDir: 0,
   padSwing(dx) {
     if (!this.canAct()) return;
@@ -966,16 +966,20 @@ $('#b-add').onclick = () => { if (Game.live && Game.drones.filter(d => !d.dead).
 $('#b-boss').onclick = () => { if (!Game.live) return; if (Game.drones.some(d => !d.dead && d.k === 'B')) return toast('보스는 한 번에 하나만 불러올 수 있어요'); Game.spawn('B', true); };
 {
   const pad = $('#pad'), knob = $('#pad-k'); let hist = [], id = null;
+  const SENS = [['낮음', .6], ['보통', 1], ['높음', 1.4]]; let si = store.get('sens', 1);
+  const sensBtn = $('#b-sens'); const showSens = () => sensBtn.textContent = `검 감도: ${SENS[si][0]}`; showSens();
+  sensBtn.onclick = () => { si = (si + 1) % 3; store.set('sens', si); showSens(); };
   const at = e => { const r = pad.getBoundingClientRect(), R = r.width / 2; let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } return [x, y]; };
   pad.addEventListener('pointerdown', e => { e.preventDefault(); audio(); id = e.pointerId; pad.setPointerCapture?.(id); hist = []; move(e); });
   const move = e => {
     if (e.pointerId !== id) return;
-    const [x, y] = at(e), t = now();
+    let [x, y] = at(e); const t = now();
+    const l = Math.hypot(x, y); if (l < .12) { x = 0; y = 0; } // 가운데 작은 움직임은 무시
     knob.style.transform = `translate(${x * 120}%, ${y * 120}%)`;
-    V3()?.pad(x, y, true);
+    V3()?.pad(x, y, true, SENS[si][1]);
     hist.push([t, x, y]); while (hist.length && t - hist[0][0] > 120) hist.shift();
     const h = hist[0]; const dt = (t - h[0]) / 1000;
-    if (dt > .03) { const sp = Math.hypot(x - h[1], y - h[2]) / dt; if (sp > 5) { Game.padSwing(x - h[1] || 1); hist = [[t, x, y]]; } }
+    if (dt > .03) { const sp = Math.hypot(x - h[1], y - h[2]) / dt; if (sp > 4.2 / SENS[si][1]) { Game.padSwing(x - h[1] || 1); hist = [[t, x, y]]; } }
   };
   pad.addEventListener('pointermove', move);
   const up = e => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; V3()?.pad(0, 0, false); };
