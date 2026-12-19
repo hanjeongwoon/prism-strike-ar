@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
 const D2R = Math.PI / 180;
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -101,11 +102,59 @@ const RB = (w, h, d, r = .01) => new RoundedBoxGeometry(w, h, d, 2, r);
 const cyl = (r1, r2, h, s = 16) => new THREE.CylinderGeometry(r1, r2, h, s);
 function mesh(g, m, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); return o; }
 
+// ---------- 실제 총기 모델 (Quaternius Ultimate Gun Pack, CC0) ----------
+const MODEL_IDS = ['pulse', 'burst', 'heavy', 'carbine', 'scout', 'smg', 'pistol', 'revolver', 'shotgun', 'sniper', 'rail'];
+const MODEL_LEN = { AR: .62, SMG: .44, 권총: .27, 산탄: .7, 저격: .86 };
+const MODELS = {};
+const MATS = {
+  Wood: [0x7a4a2a, .7, .05], DarkWood: [0x4a2c18, .7, .05], Black: [0x1c1d20, .5, .3], Black2: [0x141517, .5, .3],
+  DarkMetal: [0x2c3236, .32, .85], Metal: [0x5d656b, .28, .9], LightMetal: [0x9ba4aa, .25, .9], Grey: [0x6a7074, .45, .5],
+  Green: [0x4b5a3a, .6, .2], MainDark: [0x2b3034, .35, .7], Main: [0xd5dade, .3, .6], MainLight: null, Glass: null,
+};
+function prepModel(obj, w) {
+  const len = MODEL_LEN[w.cat] || .6, cache = {};
+  obj.traverse(m => {
+    if (!m.isMesh) return;
+    const conv = mt => {
+      const key = mt.name;
+      if (cache[key]) return cache[key];
+      const d = MATS[key];
+      let out;
+      if (key === 'MainLight' || key === 'Glass') out = glow(w.color, key === 'Glass' ? 1.6 : 2.2);
+      else if (d) out = metal(d[0], d[1], d[2]);
+      else out = metal(0x3a4046, .35, .8);
+      return cache[key] = out;
+    };
+    m.material = Array.isArray(m.material) ? m.material.map(conv) : conv(m.material);
+  });
+  const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const k = len / size.x;
+  const inner = new THREE.Group(); obj.position.sub(c); inner.add(obj);
+  inner.scale.setScalar(k); inner.rotation.y = Math.PI / 2; // 총구(+X)를 앞(-Z)으로
+  const g = new THREE.Group(); inner.position.z = -len * .42; g.add(inner);
+  g.userData.len = len; g.userData.h = size.y * k; g.userData.wd = size.z * k;
+  return g;
+}
+const modelsReady = Promise.all(MODEL_IDS.map(id => new FBXLoader().loadAsync('models/' + id + '.fbx')
+  .then(o => { MODELS[id] = prepModel(o, WMAP[id]); }).catch(() => { })))
+  .then(() => { if (held && MODELS[heldId]) { const w = held.userData.w; heldId = ''; View3D.setWeapon(w); } });
+
 // ---------- 무기 모델 (손에 든 모습) ----------
 function starShape(n, R, r) { const s = new THREE.Shape(); for (let i = 0; i <= n * 2; i++) { const a = i / (n * 2) * Math.PI * 2, rr = i % 2 ? r : R; const x = Math.cos(a) * rr, y = Math.sin(a) * rr; i ? s.lineTo(x, y) : s.moveTo(x, y); } return s; }
 function buildWeapon(w) {
   const g = new THREE.Group(), c = w.color, G = glow(c, 2.6), G2 = glow(c, 5);
   const muzzle = new THREE.Object3D(); g.add(muzzle);
+  if (MODELS[w.id]) {
+    const m = MODELS[w.id].clone(), len = m.userData.len, wd = m.userData.wd;
+    g.add(m);
+    const front = -len * .92;
+    g.add(mesh(new THREE.TorusGeometry(.016, .004, 8, 20), G2, 0, .012, front));
+    [-1, 1].forEach(sx => g.add(mesh(RB(.003, .006, len * .45, .001), G, sx * (wd / 2 + .002), .0, -len * .45)));
+    if (w.id === 'rail') for (let i = 0; i < 3; i++) { const t = mesh(new THREE.TorusGeometry(.024, .006, 8, 20), G, 0, .012, front + .04 + i * .05); t.name = 'coil'; g.add(t); }
+    muzzle.position.set(0, .012, front - .02);
+    g.userData = { muzzle, w };
+    return g;
+  }
   const rifle = (len, h, barrelLen) => {
     g.add(mesh(RB(.07, h, len, .012), M.gun, 0, 0, -len / 2));
     [-1, 1].forEach(sx => g.add(mesh(RB(.004, .012, len * .75, .002), G, sx * .036, h * .15, -len / 2)));
@@ -359,7 +408,7 @@ const View3D = {
       kick = Math.max(0, kick - dt * 9); swing = Math.max(0, swing - dt * 4); throwHide = Math.max(0, throwHide - dt * 2.2);
       const rk = reloadT && now - reloadT < reloadDur ? Math.sin((now - reloadT) / reloadDur * Math.PI) : 0;
       const portrait = W < H;
-      held.position.set(portrait ? .12 : .24, (portrait ? -.19 : -.15) + bob - rk * .1 - throwHide * .15, -.38 + kick * .04);
+      held.position.set(portrait ? .12 : .24, (portrait ? -.17 : -.14) + bob - rk * .1 - throwHide * .15, -.38 + kick * .04);
       held.rotation.set(kick * .12 + rk * .5, .04, 0);
       if (melee) { const s = Math.sin(swing * Math.PI); held.rotation.set(-s * 1.2, swingDir * s * .9, swingDir * s * .6); held.position.x += -swingDir * s * .12; }
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
