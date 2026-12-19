@@ -941,6 +941,7 @@ const Game = {
       const m = me();
       info = S.room?.respawn ? `${MODES[S.room?.mode]?.name || ''} · 내 처치 ${m?.kills | 0} · 쓰러짐 ${m?.deaths | 0}${tm}` : `${MODES[S.room?.mode]?.name || ''} · 생존 ${alive.length}/${S.players.length}${tm}`;
     }
+    if (V3w()?.xr) info += ' · ' + (V3w().dbg || 'XR 프레임 없음');
     if ($('#info').textContent !== info) $('#info').textContent = info;
     this.slots.forEach((s, i) => {
       const el = $('#ws' + i); el.classList.toggle('on', i === this.slot);
@@ -1017,5 +1018,6 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (e.code === 'Space') Game.release(); });
 window.PRZM = { Game, S };
+addEventListener('error', e => { if (V3w()?.xr) toast('오류: ' + e.message, 6000); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { Game.trig = false; } });
 }

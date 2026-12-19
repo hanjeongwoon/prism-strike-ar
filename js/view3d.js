@@ -487,7 +487,10 @@ const View3D = {
     } else if (beamMesh) beamMesh.visible = false;
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
-    if (xrOn) renderer.render(scene, camera); else composer.render();
+    if (xrOn) {
+      try { renderer.render(scene, camera); View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
+      catch (e) { View3D.dbg = 'XR 오류: ' + (e?.message || e); }
+    } else composer.render();
   },
 };
 let beamColor = null;
