@@ -13,7 +13,8 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 const canvas = document.getElementById('gl');
 const video = document.getElementById('cam');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setClearColor(0x000000, 0); // AR에서 카메라 영상이 비쳐 보이도록 투명하게
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping;
 
@@ -68,6 +69,7 @@ const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .75, 0.45, 1.0);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 function resize() {
+  if (renderer.xr.isPresenting) return; // AR 중에는 크기를 AR이 정해요
   W = innerWidth; H = innerHeight;
   const pr = Math.min(devicePixelRatio || 1, 1.75);
   renderer.setPixelRatio(pr); renderer.setSize(W, H, false);
@@ -340,6 +342,7 @@ const droneMeshes = new Map();
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 let manualYaw = 0, manualPitch = 0, useGyro = false, active = false, mode = 'solo', camVideo = false;
 // ---------- WebXR AR (안드로이드 ARCore): 실제 화각과 위치·회전을 추적 ----------
+let canvasHome = null, canvasNext = null;
 let xrOk = false, xrOn = false, xrSession = null, xrFrameCb = null;
 let xrWhy = !window.isSecureContext ? 'https가 아님' : !navigator.xr ? '이 브라우저는 WebXR 미지원' : '확인 중';
 navigator.xr?.isSessionSupported?.('immersive-ar').then(v => { xrOk = !!v; xrWhy = v ? '사용 가능' : '이 기기/브라우저는 AR 미지원'; }).catch(e => { xrWhy = '확인 실패: ' + (e?.name || e); });
@@ -355,7 +358,7 @@ const View3D = {
   get yaw() { const f = tmpV.set(0, 0, -1).applyQuaternion(camera.quaternion); return (Math.atan2(f.x, -f.z) / D2R + 360) % 360; },
   get pitch() { const f = tmpV.set(0, 0, -1).applyQuaternion(camera.quaternion); return Math.asin(Math.max(-1, Math.min(1, f.y))) / D2R; },
   start(m) {
-    mode = m; active = true; canvas.style.display = xrOn ? 'none' : 'block'; resize();
+    mode = m; active = true; canvas.style.display = 'block'; resize();
     if (!vtex && video.srcObject) { vtex = new THREE.VideoTexture(video); vtex.colorSpace = THREE.SRGBColorSpace; }
     camVideo = !!video.srcObject;
     scene.background = camVideo && !xrOn ? vtex : null; arena.visible = !camVideo && !xrOn; fitVideo();
@@ -376,9 +379,11 @@ const View3D = {
         renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local');
         await renderer.xr.setSession(ses);
         xrSession = ses; xrOn = true; xrFrameCb = onFrame; root.classList.add('xr');
-        canvas.style.display = 'none'; scene.background = null; arena.visible = false;
+        // 공식 AR 예제와 같은 구성: 3D 캔버스는 화면 오버레이 밖(body)에 두고 숨기지 않아요
+        canvasHome = canvas.parentNode; canvasNext = canvas.nextSibling; document.body.appendChild(canvas); canvas.style.display = 'block';
+        scene.background = null; arena.visible = false;
         renderer.setAnimationLoop(t => xrFrameCb?.(t));
-        ses.addEventListener('end', () => { xrOn = false; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); onEnd?.(); });
+        ses.addEventListener('end', () => { xrOn = false; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); if (canvasHome) { canvasHome.insertBefore(canvas, canvasNext); canvasHome = null; } canvas.style.display = active ? 'block' : 'none'; onEnd?.(); });
         return true;
       }).catch(e => { View3D.xrErr = (e?.name || '') + ' ' + (e?.message || e); return false; });
   },

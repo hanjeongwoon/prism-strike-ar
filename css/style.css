@@ -151,5 +151,5 @@ button:disabled{opacity:.45;cursor:default}
 .pad i{position:absolute;left:50%;top:50%;width:38%;height:38%;margin:-19% 0 0 -19%;border-radius:50%;background:var(--ac);border:3px solid #fff8;box-shadow:0 0 18px var(--ac)}
 .add{border-color:var(--b);color:var(--b)}
 .sens{position:absolute;right:14px;bottom:calc(16px + min(44vw,180px) + 30px + env(safe-area-inset-bottom));min-height:36px;font-size:13px;padding:0 12px;background:#000a;border-color:#fff3}
-#s-game.xr{background:transparent}#s-game.xr #cam,#s-game.xr #gl{display:none}
+#s-game.xr{background:transparent}#s-game.xr #cam{display:none}
 .xropt{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mut);margin-bottom:8px}.xropt input{width:20px;height:20px;accent-color:var(--ac)}

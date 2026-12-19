@@ -1,0 +1,22 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AR 테스트</title><style>body{margin:0;font:18px sans-serif;background:#111;color:#fff}#ov{padding:20px}button{font-size:20px;padding:14px 20px;margin:8px 0;display:block;width:100%}</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script></head>
+<body><div id="ov"><p>AR 테스트: 버튼을 누르면 앞에 초록 상자가 떠야 해요. 화면을 두드리면 끝나요.</p>
+<button id="a">테스트 1 (기본 구성)</button><button id="b">테스트 2 (오버레이 없이)</button><p id="st"></p></div>
+<script type="module">
+import * as THREE from 'three';
+const st=document.getElementById('st'), ov=document.getElementById('ov');
+const r=new THREE.WebGLRenderer({antialias:true,alpha:true}); r.setPixelRatio(devicePixelRatio); r.setSize(innerWidth,innerHeight); r.xr.enabled=true; document.body.appendChild(r.domElement);
+const sc=new THREE.Scene(), cam=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.01,40);
+sc.add(new THREE.HemisphereLight(0xffffff,0x444444,3));
+const box=new THREE.Mesh(new THREE.BoxGeometry(.2,.2,.2),new THREE.MeshStandardMaterial({color:0x22ff66})); box.position.set(0,0,-.6); sc.add(box);
+let n=0;
+async function go(overlay){
+  try{ const opt={requiredFeatures:['local']}; if(overlay){opt.optionalFeatures=['dom-overlay'];opt.domOverlay={root:ov};}
+    const s=await navigator.xr.requestSession('immersive-ar',opt); r.xr.setReferenceSpaceType('local'); await r.xr.setSession(s);
+    s.addEventListener('select',()=>s.end()); s.addEventListener('end',()=>{st.textContent+=' (끝, 프레임 '+n+')';});
+    r.setAnimationLoop(()=>{n++; box.rotation.y+=.02; r.render(sc,cam); if(n%30==0) st.textContent='프레임 '+n;});
+  }catch(e){st.textContent='오류: '+e.name+' '+e.message;}
+}
+document.getElementById('a').onclick=()=>go(true); document.getElementById('b').onclick=()=>go(false);
+</script></body></html>
