@@ -324,7 +324,7 @@ function tracer(from, to, color, width, speed = 70, parent = scene) {
     p.copy(from).addScaledVector(dir, dist * k);
     const l = Math.min(len, dist * k); q.copy(p).addScaledVector(dir, -l);
     tail.position.copy(q); tail.quaternion.copy(qd); tail.scale.set(width, width, Math.max(.001, l));
-    head.position.copy(p);
+    head.position.copy(p); head.scale.setScalar(width * (2 + 7 * Math.min(1, dist * k / 3)));
   } });
 }
 function bolt(from, to, color, width = .012, life = 120, parent = scene) {
@@ -378,19 +378,19 @@ const View3D = {
   },
   fire(w, dist) {
     kick = 1;
-    camera.updateMatrixWorld(); const from = camera.worldToLocal(muzzleWorld(new THREE.Vector3())), to = new THREE.Vector3(0, 0, -Math.min(dist || 40, 60));
+    camera.updateMatrixWorld(); const from = muzzleWorld(new THREE.Vector3()), to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()); // 쏜 순간의 방향으로 공간에 고정
     const big = w.dmg >= 40 || w.fire === 'charge';
-    tracer(from, to, w.color, big ? .035 : .018, big ? 160 : 120, camFx);
-    if (w.id === 'shotgun') for (let i = 0; i < 5; i++) tracer(from, to.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), 0).multiplyScalar(.6)), w.color, .012, 100, camFx);
-    if (big) bolt(from, to, w.color, .01, 160, camFx);
+    tracer(from, to, w.color, big ? .035 : .018, big ? 160 : 120);
+    if (w.id === 'shotgun') for (let i = 0; i < 5; i++) tracer(from, to.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(.6)), w.color, .012, 100);
+    if (big) bolt(from, to, w.color, .01, 160);
     flash(muzzleWorld(new THREE.Vector3()), w.color, big ? .035 : .022, 70);
   },
   melee(w, dir) { swing = 1; swingDir = dir ? Math.sign(dir) || 1 : -swingDir; },
   pad(x, y, on, sens = 1) { padX = x * sens; padY = y * sens; padOn = on; },
   throwIt(w, dist, ms) {
     throwHide = 1;
-    const o = throwModel(w); o.scale.setScalar(1.4); camFx.add(o);
-    camera.updateMatrixWorld(); const from = camera.worldToLocal(muzzleWorld(new THREE.Vector3())), to = new THREE.Vector3(0, 0, -Math.min(dist || 12, 40));
+    const o = throwModel(w); o.scale.setScalar(1.4); scene.add(o);
+    camera.updateMatrixWorld(); const from = muzzleWorld(new THREE.Vector3()), to = aimPoint(Math.min(dist || 12, 40), new THREE.Vector3());
     fx.push({ o, t: performance.now(), life: ms, upd(k) { o.position.lerpVectors(from, to, k); o.position.y += Math.sin(k * Math.PI) * .15; o.rotation.z += .5; o.rotation.y += w.id === 'disc' ? .3 : 0; } });
   },
   impact(dist, color) { const p = aimPoint(dist, new THREE.Vector3()); burst(p, color, 18, 3, .12, 400); flash(p, color, .25, 200); },
