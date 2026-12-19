@@ -299,9 +299,10 @@ function buildDrone(d) {
 // ---------- 이펙트 ----------
 const fx = [];
 // AR(카메라 합성)에서는 더하기 혼합과 빛 번짐이 없어 총알이 안 보여요: 보통 혼합 + 밝은 색으로 그려요
-const fxBlend = () => xrOn ? THREE.NormalBlending : THREE.AdditiveBlending;
-const fxCol = (c, k) => xrOn ? new THREE.Color(c).lerp(new THREE.Color('#fff'), .25) : new THREE.Color(c).multiplyScalar(k);
-const fxW = w => xrOn ? w * 1.8 : w;
+const PLAIN = /[?&]plain/.test(location.search); // 시험용: AR과 같은 방식으로 그리기
+const fxBlend = () => xrOn || PLAIN ? THREE.NormalBlending : THREE.AdditiveBlending;
+const fxCol = (c, k) => xrOn || PLAIN ? new THREE.Color(c).lerp(new THREE.Color('#fff'), .25) : new THREE.Color(c).multiplyScalar(k);
+const fxW = w => xrOn || PLAIN ? w * 1.4 : w;
 const sparkTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(.3, '#fffa'); gr.addColorStop(1, '#fff0'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
 function burst(pos, color, n = 40, speed = 6, size = .25, life = 700) {
   const geo = new THREE.BufferGeometry(), p = new Float32Array(n * 3), v = [];
@@ -312,6 +313,7 @@ function burst(pos, color, n = 40, speed = 6, size = .25, life = 700) {
   fx.push({ o: pts, t: performance.now(), life, upd(k, dt) { const a = geo.attributes.position; for (let i = 0; i < n; i++) { v[i].y -= 4 * dt; a.array[i * 3] += v[i].x * dt; a.array[i * 3 + 1] += v[i].y * dt; a.array[i * 3 + 2] += v[i].z * dt; v[i].multiplyScalar(.97); } a.needsUpdate = true; mat.opacity = 1 - k; } });
 }
 function flash(pos, color, r = 1, life = 350) {
+  if (xrOn || PLAIN) { r *= .55; life = Math.min(life, 140); }
   const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: fxCol(color, 4), transparent: true, depthWrite: false, blending: fxBlend() }));
   m.position.copy(pos); scene.add(m);
   fx.push({ o: m, t: performance.now(), life, upd(k) { m.scale.setScalar(r * (.3 + k * 1.4)); m.material.opacity = 1 - k; } });
@@ -319,19 +321,25 @@ function flash(pos, color, r = 1, life = 350) {
 const beamGeo = cyl(1, 1, 1, 8); beamGeo.translate(0, .5, 0); beamGeo.rotateX(Math.PI / 2); // lookAt은 +Z가 목표를 향해요
 // 날아가는 총알: 빛나는 꼬리 + 밝은 머리
 const headMat = c => new THREE.SpriteMaterial({ map: sparkTex, color: fxCol(c, 5), transparent: true, depthWrite: false, blending: fxBlend() });
+let tracerN = 0;
+const ballGeo = new THREE.SphereGeometry(1, 12, 8);
 function tracer(from, to, color, width, speed = 70, parent = scene) {
+  tracerN++;
   width = fxW(width);
-  const dist = from.distanceTo(to), life = xrOn ? Math.min(450, Math.max(200, dist / speed * 1000)) : Math.min(320, Math.max(90, dist / speed * 1000)), len = Math.min(2.5, dist * .3);
+  const dist = from.distanceTo(to), life = xrOn || PLAIN ? Math.min(1100, Math.max(350, dist / 35 * 1000)) : Math.min(320, Math.max(90, dist / speed * 1000)), len = Math.min(2.5, dist * .3);
   const dir = to.clone().sub(from).normalize();
   const tail = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: fxCol(color, 4), transparent: true, depthWrite: false, blending: fxBlend() }));
   const head = new THREE.Sprite(headMat(color)); head.scale.setScalar(width * 9);
   const g = new THREE.Group(); g.add(tail); g.add(head); parent.add(g);
+  let ball = null;
+  if (xrOn || PLAIN) { ball = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color('#fff'), .45) })); ball.scale.setScalar(width * .55); g.add(ball); }
   const p = new THREE.Vector3(), q = new THREE.Vector3(), qd = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
   fx.push({ o: g, t: performance.now(), life, upd(k) {
     p.copy(from).addScaledVector(dir, dist * k);
     const l = Math.min(len, dist * k); q.copy(p).addScaledVector(dir, -l);
     tail.position.copy(q); tail.quaternion.copy(qd); tail.scale.set(width, width, Math.max(.001, l));
-    head.position.copy(p); head.scale.setScalar(width * (2 + 7 * Math.min(1, dist * k / 3)));
+    head.position.copy(p); head.scale.setScalar(width * (xrOn || PLAIN ? 1.6 + 1.4 * Math.min(1, dist * k / 3) : 2 + 7 * Math.min(1, dist * k / 3)));
+    if (ball) ball.position.copy(p);
   } });
 }
 function bolt(from, to, color, width = .012, life = 120, parent = scene) {
@@ -499,9 +507,9 @@ const View3D = {
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
     if (xrOn) {
-      try { renderer.render(scene, camera); View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
+      try { renderer.render(scene, camera); View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
       catch (e) { View3D.dbg = 'XR 오류: ' + (e?.message || e); }
-    } else composer.render();
+    } else if (PLAIN) renderer.render(scene, camera); else composer.render();
   },
 };
 let beamColor = null;
