@@ -378,7 +378,9 @@ const View3D = {
   },
   fire(w, dist) {
     kick = 1;
-    camera.updateMatrixWorld(); const from = muzzleWorld(new THREE.Vector3()), to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()); // 쏜 순간의 방향으로 공간에 고정
+    camera.updateMatrixWorld(); const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()); // 쏜 순간의 방향으로 공간에 고정
+    // 시선과 거의 같은 선에서 출발해야 화면을 돌려도 휘어 보이지 않아요
+    const from = aimPoint(.7, new THREE.Vector3()).lerp(muzzleWorld(new THREE.Vector3()), .3);
     const big = w.dmg >= 40 || w.fire === 'charge';
     tracer(from, to, w.color, big ? .035 : .018, big ? 160 : 120);
     if (w.id === 'shotgun') for (let i = 0; i < 5; i++) tracer(from, to.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(.6)), w.color, .012, 100);
@@ -439,8 +441,8 @@ const View3D = {
       if (melee) {
         padSX += ((padOn ? padX : 0) - padSX) * Math.min(1, dt * 12); padSY += ((padOn ? padY : 0) - padSY) * Math.min(1, dt * 12);
         const s = Math.sin(swing * Math.PI) * (padOn ? .55 : 1);
-        held.rotation.set(-s * .9 - padSY * .5, swingDir * s * .6 + padSX * .18, swingDir * s * .5 - padSX * .5);
-        held.position.x += -swingDir * s * .12 + padSX * .05 - Math.max(0, padSX) * .08 - .03; held.position.y += padSY * .05 + Math.max(0, padSX) * .04;
+        held.rotation.set(-s * .9 - padSY * .6, swingDir * s * .6 + padSX * .3, swingDir * s * .5 - padSX * (padSX > 0 ? 1.3 : .8));
+        held.position.x += -swingDir * s * .12 + padSX * .04 - .07 - Math.max(0, padSX) * .06; held.position.y += padSY * .05 - .02;
       }
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
       held.children.forEach(ch => { if (ch.name === 'coil') ch.material.color.setScalar(1 + chargeK * 5); });

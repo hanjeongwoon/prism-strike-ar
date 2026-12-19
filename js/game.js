@@ -966,7 +966,7 @@ $('#b-add').onclick = () => { if (Game.live && Game.drones.filter(d => !d.dead).
 $('#b-boss').onclick = () => { if (!Game.live) return; if (Game.drones.some(d => !d.dead && d.k === 'B')) return toast('보스는 한 번에 하나만 불러올 수 있어요'); Game.spawn('B', true); };
 {
   const pad = $('#pad'), knob = $('#pad-k'); let hist = [], id = null;
-  const SENS = [['낮음', .6], ['보통', 1], ['높음', 1.4]]; let si = store.get('sens', 1);
+  const SENS = [['낮음', .8], ['보통', 1.2], ['높음', 1.6]]; let si = store.get('sens', 1);
   const sensBtn = $('#b-sens'); const showSens = () => sensBtn.textContent = `검 감도: ${SENS[si][0]}`; showSens();
   sensBtn.onclick = () => { si = (si + 1) % 3; store.set('sens', si); showSens(); };
   const at = e => { const r = pad.getBoundingClientRect(), R = r.width / 2; let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } return [x, y]; };
