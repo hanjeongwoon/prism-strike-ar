@@ -111,6 +111,7 @@
 
 <section id="s-game" class="scr">
   <video id="cam" playsinline muted autoplay></video>
+  <canvas id="gl"></canvas>
   <canvas id="fx"></canvas>
   <div id="vig"></div>
   <div class="hud-top">
@@ -156,8 +157,10 @@
 <div id="toast" class="toast"></div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="vendor/peerjs.min.js"></script>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/jsm/"}}</script>
 <script src="js/weapons.js"></script>
 <script src="js/game.js"></script>
+<script type="module" src="js/view3d.js"></script>
 </body>
 </html>

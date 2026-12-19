@@ -75,7 +75,7 @@ button:disabled{opacity:.45;cursor:default}
 #s-game{position:fixed;inset:0;padding:0;overflow:hidden;background:#000;touch-action:none;user-select:none;-webkit-user-select:none}
 #s-game:not(.on){display:none}
 #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#fx{position:absolute;inset:0;width:100%;height:100%}
+#fx,#gl{position:absolute;inset:0;width:100%;height:100%}
 #vig{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 0 #ff2a2a00;transition:box-shadow .35s}
 #vig.hit{box-shadow:inset 0 0 120px 40px #ff2a2acc;transition:none}
 #vig.frz{box-shadow:inset 0 0 90px 30px #8fe8ffaa}

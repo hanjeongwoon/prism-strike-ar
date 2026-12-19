@@ -5,6 +5,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const now = () => performance.now();
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
+const V3 = () => window.View3D?.ready && Game.on ? window.View3D : null;
 const wrap = a => ((a + 540) % 360) - 180;
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('przm.' + k)) ?? d } catch { return d } }, set(k, v) { try { localStorage.setItem('przm.' + k, JSON.stringify(v)) } catch { } } };
 
@@ -510,6 +511,7 @@ const Game = {
         catch { $('#load-t').textContent = '사람 인식 모델을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'; }
       }
     } else { ld.classList.add('hide'); this.initSoloView(); }
+    if (window.View3D) { View3D.start(kind); View3D.setWeapon(this.cur().w); }
     if (!this.raf) { this.last = now(); this.raf = requestAnimationFrame(t => this.frame(t)); }
     if (kind === 'multi') this.detect();
   },
@@ -521,6 +523,7 @@ const Game = {
   stop() {
     this.on = false; this.live = false; this.trig = false;
     cancelAnimationFrame(this.raf); this.raf = 0;
+    window.View3D?.stop();
     this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; video.srcObject = null;
     $('#loading').classList.add('hide');
   },
@@ -602,6 +605,7 @@ const Game = {
   },
   fov() { const vf = this.noCam ? 60 : 62, hf = 2 * Math.atan(Math.tan(vf * Math.PI / 360) * W / H) * 180 / Math.PI; return { vf, hf }; },
   proj(yaw, pitch, dist, size) {
+    const v3 = V3(); if (v3) return v3.project(yaw, pitch, dist, size);
     const { vf, hf } = this.fov(), dy = wrap(yaw - this.yaw), dp = pitch - this.pitch;
     if (Math.abs(dy) > 85) return { x: 0, y: 0, r: 0, vis: false, dy };
     const R = Math.PI / 180;
@@ -639,6 +643,7 @@ const Game = {
       }
       if (d.charge && t >= d.charge) {
         d.charge = 0; d.nextFire = t + d.fi * rnd(.8, 1.3);
+        if (d.mode !== 'ram') V3()?.droneShot(d);
         this.hurt(d.mode === 'ram' ? d.dmg * 2 : d.dmg);
         if (d.mode === 'ram') { d.tDist = rnd(6, 12); d.mode = 'shoot'; }
         if (d.k === 'B' && Math.random() < .5 && this.drones.filter(x => !x.dead).length < 6) this.spawn('f');
@@ -661,7 +666,7 @@ const Game = {
   dmgDrone(d, dmg) {
     if (d.dead) return;
     d.hp -= dmg;
-    if (d.hp <= 0) { d.dead = true; this.kills++; sfx('boom'); const p = this.proj(d.yaw, d.pitch, d.dist, d.size); this.fx.push({ k: 'boom', x: p.x, y: p.y, r: p.r, t: now(), life: 500, c: d.c, yaw: d.yaw, pitch: d.pitch, dist: d.dist }); }
+    if (d.hp <= 0) { d.dead = true; this.kills++; sfx('boom'); V3()?.explode(d); const p = this.proj(d.yaw, d.pitch, d.dist, d.size); if (!V3()) this.fx.push({ k: 'boom', x: p.x, y: p.y, r: p.r, t: now(), life: 500, c: d.c, yaw: d.yaw, pitch: d.pitch, dist: d.dist }); }
   },
   soloOver(win) {
     if (!this.on) return;
@@ -694,9 +699,9 @@ const Game = {
   },
   reload() {
     const s = this.cur(), w = s?.w; if (!w?.mag || s.reloadEnd || s.ammo >= w.mag) return;
-    s.reloadEnd = now() + w.reload * (now() < this.frozenUntil ? 1.5 : 1); s.held = 0; s.burst = 0;
+    s.reloadEnd = now() + w.reload * (now() < this.frozenUntil ? 1.5 : 1); s.held = 0; s.burst = 0; V3()?.reload(s.reloadEnd - now());
   },
-  swap(i) { if (i === this.slot || !this.slots[i]) return; const s = this.cur(); s.held = 0; s.burst = 0; this.slot = i; },
+  swap(i) { if (i === this.slot || !this.slots[i]) return; const s = this.cur(); s.held = 0; s.burst = 0; this.slot = i; V3()?.setWeapon(this.cur().w); },
   useDevice() {
     if (!this.dev || !this.canAct()) return;
     this.dev--; const t = now();
@@ -740,7 +745,9 @@ const Game = {
     const inRange = tg && tg.dist <= w.range;
     let dmg = w.dmg;
     if (w.falloff && tg) dmg = Math.round(dmg * (1 - clamp(tg.dist / w.range, 0, 1) * .6));
-    if (w.fire === 'melee') this.fx.push({ k: 'slash', t, life: 220, c: w.color, dir: Math.random() < .5 ? 1 : -1 });
+    const v = V3();
+    if (v) { if (w.fire === 'melee') v.melee(w); else if (w.fire === 'throw') v.throwIt(w, inRange ? tg.dist : 12, inRange ? tg.dist / w.speed * 1000 : 450); else v.fire(w, inRange ? tg.dist : 40); }
+    else if (w.fire === 'melee') this.fx.push({ k: 'slash', t, life: 220, c: w.color, dir: Math.random() < .5 ? 1 : -1 });
     else if (w.fire === 'throw') this.fx.push({ k: 'proj', t, life: inRange ? tg.dist / w.speed * 1000 : 450, c: w.color, w: w.id });
     else this.fx.push({ k: 'tracer', t, life: 110, c: w.color });
     if (!inRange) { if (tg && w.fire === 'melee') this.float('너무 멀어요', '#fff'); else if (tg) this.float('사거리 밖', '#fff'); return; }
@@ -753,7 +760,7 @@ const Game = {
   },
   land(w, tg, dmg, delay, quiet) {
     if (this.kind === 'solo') {
-      const go = () => { if (tg.d.dead) return; this.dmgDrone(tg.d, dmg); if (w.status === 'freeze') tg.d.frz = now() + 3000; if (w.status === 'burn') tg.d.burn = now() + 3000; this.hitMark(dmg, quiet); };
+      const go = () => { if (tg.d.dead) return; if (!quiet || Math.random() < .3) V3()?.impact(tg.d.dist, w.color); this.dmgDrone(tg.d, dmg); if (w.status === 'freeze') tg.d.frz = now() + 3000; if (w.status === 'burn') tg.d.burn = now() + 3000; this.hitMark(dmg, quiet); };
       delay ? setTimeout(go, delay) : go();
       return;
     }
@@ -772,6 +779,8 @@ const Game = {
   frame(t) {
     if (!this.on) { this.raf = 0; return; }
     const dt = Math.min(60, t - this.last); this.last = t;
+    const v3 = V3();
+    if (v3) { if (v3.gyro) { this.yaw = v3.yaw; this.pitch = v3.pitch; this.gyro = true; } else v3.setLook(this.yaw, this.pitch); }
     this.tickWeapon(dt, t);
     if (this.kind === 'solo' && this.live) this.updDrones(dt, t);
     if (this.kind === 'multi' && this.live) {
@@ -781,13 +790,15 @@ const Game = {
       if (this.dead && this.respawnAt) { const n = Math.max(0, Math.ceil((this.respawnAt - t) / 1000)); this.banner = '쓰러졌어요'; this.bannerSub = `${n}초 뒤 부활`; this.bannerUntil = t + 200; }
     }
     if (this.endAt && this.kind === 'solo' && t > this.endAt) this.soloOver(false);
+    if (v3) { v3.beam(this.beamOn, this.cur()?.w); if (this.kind === 'solo') v3.syncDrones(this.drones, t); v3.render(t); }
     this.draw(t); this.hud(t);
     this.raf = requestAnimationFrame(tt => this.frame(tt));
   },
   draw(t) {
     ctx.clearRect(0, 0, W, H);
-    if (this.kind === 'solo' && this.noCam) this.drawArena();
-    if (this.kind === 'solo') this.drawDrones(t);
+    const v3 = V3();
+    if (this.kind === 'solo' && this.noCam && !v3) this.drawArena();
+    if (this.kind === 'solo') this.drawDrones(t, !!v3);
     if (this.kind === 'multi') {
       const m = this.vmap();
       for (const p of this.persons) {
@@ -814,7 +825,7 @@ const Game = {
       }
     }
     const gx = W * .78, gy = H + 10;
-    if (this.beamOn) {
+    if (this.beamOn && !v3) {
       const w = this.cur().w; ctx.strokeStyle = w.color; ctx.lineWidth = w.id === 'flame' ? 18 : 6; ctx.globalAlpha = .75; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(gx, gy);
       for (let i = 1; i <= 8; i++) { const f = i / 8; ctx.lineTo(gx + (W / 2 - gx) * f + (w.id === 'tesla' ? rnd(-14, 14) : rnd(-3, 3)) * (1 - f * .5), gy + (H / 2 - gy) * f + rnd(-3, 3)); }
@@ -846,10 +857,11 @@ const Game = {
     ctx.fillStyle = '#9fb0b2'; ctx.font = '700 14px sans-serif'; ctx.textAlign = 'center';
     [['북', 0], ['동', 90], ['남', 180], ['서', 270]].forEach(([n, a]) => { const p = this.proj(a, 0, 1, 1); if (p.vis) ctx.fillText(n, p.x, hz - 8); });
   },
-  drawDrones(t) {
+  drawDrones(t, arrowsOnly) {
     for (const d of this.drones) {
       if (d.dead) continue;
       const p = this.proj(d.yaw, d.pitch, d.dist, d.size);
+      if (arrowsOnly && p.vis) { if (d.hp < d.max) { const r = Math.max(8, p.r); ctx.fillStyle = '#0009'; ctx.fillRect(p.x - r, p.y - r - 14, r * 2, 5); ctx.fillStyle = d.c; ctx.fillRect(p.x - r, p.y - r - 14, r * 2 * d.hp / d.max, 5); } continue; }
       if (!p.vis) {
         // 화면 밖 드론 방향 표시
         const left = wrap(d.yaw - this.yaw) < 0, y = clamp(H / 2 - (d.pitch - this.pitch) * 6, 80, H - 200);
@@ -909,6 +921,7 @@ const Game = {
     if (s?.held && w.fire === 'charge') { ch.style.display = 'block'; ch.firstChild.style.width = Math.min(100, (t - s.held) / (w.charge * (t < this.buffUntil ? .5 : 1)) * 100) + '%'; }
     else if (s?.w.spin && this.trig) { ch.style.display = 'block'; ch.firstChild.style.width = s.spin / s.w.spin * 100 + '%'; }
     else ch.style.display = 'none';
+    const v3 = V3(); if (v3) { v3.charge(s?.held && w.fire === 'charge' ? Math.min(1, (t - s.held) / w.charge) : 0); v3.spin(s?.w.spin ? s.spin / s.w.spin : 0); }
     const bn = $('#banner');
     if (!this.live && this.cdEnd) { const n = Math.ceil((this.cdEnd - t) / 1000); this.banner = n > 0 ? String(n) : ''; this.bannerUntil = t + 100; this.bannerSub = ''; }
     const btxt = t < this.bannerUntil ? this.banner + '|' + (this.bannerSub || '') : '';
@@ -941,5 +954,6 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') Game.yaw = (Game.yaw + 10) % 360;
 });
 addEventListener('keyup', e => { if (e.code === 'Space') Game.release(); });
+window.PRZM = { Game, S };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { Game.trig = false; } });
 }
