@@ -317,6 +317,7 @@ function bolt(from, to, color, width = .012, life = 120) {
 }
 
 // ---------- 상태 ----------
+let padX = 0, padY = 0, padOn = false, padSX = 0, padSY = 0;
 let held = null, heldId = '', kick = 0, swing = 0, swingDir = 1, throwHide = 0, reloadT = 0, reloadDur = 1, chargeK = 0, spinV = 0, beamOn = false, beamMesh = null, last = performance.now();
 const droneMeshes = new Map();
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
@@ -364,7 +365,8 @@ const View3D = {
     bolt(from, to, w.color, w.dmg >= 40 ? .03 : .014, w.dmg >= 40 ? 180 : 110);
     flash(from, w.color, .06, 90);
   },
-  melee(w) { swing = 1; swingDir = -swingDir; },
+  melee(w, dir) { swing = 1; swingDir = dir ? Math.sign(dir) || 1 : -swingDir; },
+  pad(x, y, on) { padX = x; padY = y; padOn = on; },
   throwIt(w, dist, ms) {
     throwHide = 1;
     const o = throwModel(w); o.scale.setScalar(1.4); scene.add(o);
@@ -410,7 +412,12 @@ const View3D = {
       const portrait = W < H;
       held.position.set(portrait ? .12 : .24, (portrait ? -.17 : -.14) + bob - rk * .1 - throwHide * .15, -.38 + kick * .04);
       held.rotation.set(kick * .12 + rk * .5, .04, 0);
-      if (melee) { const s = Math.sin(swing * Math.PI); held.rotation.set(-s * 1.2, swingDir * s * .9, swingDir * s * .6); held.position.x += -swingDir * s * .12; }
+      if (melee) {
+        padSX += ((padOn ? padX : 0) - padSX) * Math.min(1, dt * 22); padSY += ((padOn ? padY : 0) - padSY) * Math.min(1, dt * 22);
+        const s = padOn ? 0 : Math.sin(swing * Math.PI);
+        held.rotation.set(-s * 1.2 - padSY * .7, swingDir * s * .9 + padSX * .25, swingDir * s * .6 - padSX * .7);
+        held.position.x += -swingDir * s * .12 + padSX * .05 - Math.max(0, padSX) * .08 - .03; held.position.y += padSY * .05 + Math.max(0, padSX) * .04;
+      }
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
       held.children.forEach(ch => { if (ch.name === 'coil') ch.material.color.setScalar(1 + chargeK * 5); });
       const ar = held.getObjectByName('arrow'); if (ar) ar.position.z = (w.id === 'bow' ? -.18 : -.25) + chargeK * .12;
@@ -433,6 +440,85 @@ const View3D = {
   },
 };
 let beamColor = null;
+
+// ---------- 첫 화면 3D 쇼케이스와 무기 사진 ----------
+const aux = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+aux.outputColorSpace = THREE.SRGBColorSpace;
+const auxEnv = new THREE.PMREMGenerator(aux).fromScene(new RoomEnvironment(), 0.04).texture;
+const auxComp = new EffectComposer(aux);
+const hScene = new THREE.Scene(), hCam = new THREE.PerspectiveCamera(38, 1, .05, 200);
+auxComp.addPass(new RenderPass(hScene, hCam));
+const auxBloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .9, .5, 1.0); auxComp.addPass(auxBloom);
+auxComp.addPass(new OutputPass());
+hScene.environment = auxEnv; hScene.background = new THREE.Color(0x070d0f); hScene.fog = new THREE.Fog(0x070d0f, 6, 30);
+hScene.add(new THREE.HemisphereLight(0xdfefff, 0x203036, 1.1));
+{ const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(3, 4, 5); hScene.add(d); const r = new THREE.DirectionalLight(0xff5a47, 2.5); r.position.set(-4, 1, -3); hScene.add(r); const b = new THREE.DirectionalLight(0x34d1ff, 2.5); b.position.set(4, 1, -3); hScene.add(b); }
+const hGrid = new THREE.GridHelper(60, 60, 0x34d1ff, 0x163238); hGrid.position.y = -.9; hScene.add(hGrid);
+const pedestal = new THREE.Group(); pedestal.position.y = -.88; hScene.add(pedestal);
+pedestal.add(mesh(cyl(1.1, 1.25, .1, 48), M.dark));
+const pedRing = mesh(new THREE.TorusGeometry(1.18, .02, 8, 64), glow(0xff5a47, 3), 0, .06, 0, Math.PI / 2); pedestal.add(pedRing);
+const hDust = (() => { const n = 260, g = new THREE.BufferGeometry(), p = new Float32Array(n * 3); for (let i = 0; i < n; i++) p.set([rnd(-12, 12), rnd(-1, 7), rnd(-14, 4)], i * 3); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); const m = new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(0x7fe0ff).multiplyScalar(2), size: .06, map: sparkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); hScene.add(m); return m; })();
+const hDrones = ['d', 'f', 't', 'd'].map((k, i) => { const d = { k, c: ['#ff5a47', '#ffd23d', '#e47aff', '#34d1ff'][i], size: k === 't' ? .7 : .5 }; const o = buildDrone(d); hScene.add(o); return o; });
+const SHOW = ['pulse', 'saber', 'sniper', 'shuriken', 'rail', 'hammer', 'burst', 'bow', 'minigun', 'twin', 'shotgun', 'spear'];
+let showI = 0, showObj = null, showT = 0;
+function setShow(id) {
+  if (showObj) hScene.remove(showObj);
+  const w = WMAP[id]; const g = buildWeapon(w); fitShow(g, 2.1);
+  showObj = new THREE.Group(); showObj.add(g); hScene.add(showObj);
+  pedRing.material.color.set(w.color).multiplyScalar(3);
+  const lab = document.getElementById('show-name'); if (lab) lab.textContent = w.name;
+}
+function fitShow(g, size) {
+  g.rotation.set(0, -Math.PI / 2, 0); g.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(g), sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+  const k = size / Math.max(sz.x, sz.y, sz.z); g.scale.setScalar(k); g.position.copy(c).multiplyScalar(-k);
+}
+const homeBox = document.getElementById('home3d');
+if (homeBox) { aux.domElement.className = 'home3d'; homeBox.prepend(aux.domElement); }
+let auxW = 0, auxH = 0;
+function auxSize(w, h, pr) { if (w !== auxW || h !== auxH) { auxW = w; auxH = h; aux.setPixelRatio(pr); aux.setSize(w, h, false); auxComp.setPixelRatio(pr); auxComp.setSize(w, h); auxBloom.resolution.set(w / 2, h / 2); } }
+let thumbBusy = false;
+function homeLoop(t) {
+  requestAnimationFrame(homeLoop);
+  const home = document.getElementById('s-home');
+  if (thumbBusy || !homeBox || !home?.classList.contains('on') || document.hidden) return;
+  const w = homeBox.clientWidth, h = homeBox.clientHeight; if (!w || !h) return;
+  auxSize(w, h, Math.min(devicePixelRatio || 1, 1.75));
+  hCam.aspect = w / h; hCam.fov = w < h ? 50 : 34; hCam.updateProjectionMatrix();
+  const a = t / 9000;
+  hCam.position.set(Math.sin(a) * 1.2, 1.1, 5.6 + Math.cos(a) * .4); hCam.lookAt(0, .25, 0);
+  if (!showObj || t - showT > 3600) { showT = t; setShow(SHOW[showI++ % SHOW.length]); }
+  const k = Math.min(1, (t - showT) / 450);
+  showObj.rotation.y = t / 1600; showObj.position.y = .35 + Math.sin(t / 700) * .08; showObj.scale.setScalar(.6 + .4 * (1 - (1 - k) ** 3));
+  hDrones.forEach((o, i) => { const r = 3.2 + i * .6, an = t / (3000 + i * 700) + i * 1.6; o.position.set(Math.cos(an) * r, 1.2 + Math.sin(t / 900 + i) * .4 + i * .3, Math.sin(an) * r - 2.5); o.lookAt(hCam.position); o.userData.rotors?.forEach(q => q.rotation.y += .8); });
+  hDust.rotation.y = t / 40000; pedRing.scale.setScalar(1 + Math.sin(t / 300) * .02);
+  auxComp.render();
+}
+requestAnimationFrame(homeLoop);
+
+// 무기 카드용 사진: 게임 속 3D 모델을 그대로 찍어요
+const thumbCache = {};
+const tScene = new THREE.Scene(), tCam = new THREE.PerspectiveCamera(30, 16 / 10, .05, 50);
+tScene.environment = auxEnv; tScene.background = new THREE.Color(0x0f191c);
+tScene.add(new THREE.HemisphereLight(0xffffff, 0x203036, 1.2));
+{ const d = new THREE.DirectionalLight(0xffffff, 2.2); d.position.set(2, 3, 4); tScene.add(d); const r = new THREE.DirectionalLight(0x9fdcff, 1.5); r.position.set(-3, 1, -2); tScene.add(r); }
+async function makeThumbs(ids) {
+  await modelsReady;
+  thumbBusy = true; const pw = auxW, ph = auxH; auxW = auxH = 0;
+  aux.setPixelRatio(1); aux.setSize(400, 250, false);
+  tCam.position.set(0, .35, 4.3); tCam.lookAt(0, 0, 0);
+  const out = {};
+  for (const id of ids) {
+    if (thumbCache[id]) { out[id] = thumbCache[id]; continue; }
+    const g = buildWeapon(WMAP[id]); fitShow(g, 2.0); const holder = new THREE.Group(); holder.add(g); holder.rotation.set(.12, .35, -.06); tScene.add(holder);
+    aux.render(tScene, tCam);
+    out[id] = thumbCache[id] = aux.domElement.toDataURL('image/webp', .85);
+    tScene.remove(holder);
+  }
+  thumbBusy = false; if (pw) auxSize(pw, ph, Math.min(devicePixelRatio || 1, 1.75)); else { auxW = auxH = 0; }
+  return out;
+}
+View3D.thumbs = makeThumbs;
 canvas.style.display = 'none';
 window.View3D = View3D;
 dispatchEvent(new Event('view3d-ready'));

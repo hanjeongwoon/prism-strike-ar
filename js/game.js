@@ -13,7 +13,7 @@ const MODES = {
   ffa: { name: '개인전', desc: '최대 8명. 모두가 적, 마지막까지 살아남은 사람이 승리해요.', device: true, teams: false },
   team: { name: '팀전', desc: '코랄 팀과 스카이 팀으로 나눠 싸워요. 상대 팀을 전멸시키면 승리.', device: true, teams: true },
   pure: { name: '무기전', desc: '쿨다운 장치 없이 오직 무기만으로 싸우는 개인전.', device: false, teams: false },
-  solo: { name: '솔로 모드', desc: '혼자서 주변을 날아다니는 드론과 보스를 상대해요.', device: true, teams: false },
+  solo: { name: '솔로 연습', desc: '혼자서 자유롭게 무기를 써 보는 모드. 적 추가 버튼으로 드론을 불러요.', device: true, teams: false },
 };
 const RESPAWN_MS = 20000, DEVICE_USES = 2, DEVICE_MS = 5000, MATCH_MS = 5 * 60000, LOADOUT_MS = 25000, MAX_HP = 100;
 
@@ -86,10 +86,9 @@ function renderModes() {
 }
 renderModes();
 $('#modes').onclick = e => { const b = e.target.closest('[data-m]'); if (b) { pickMode = b.dataset.m; renderModes(); } };
-$('#max').innerHTML = [2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}" ${n === 8 ? 'selected' : ''}>${n}명</option>`).join('');
 $('#b-make').onclick = async () => {
   const b = $('#b-make'); b.disabled = true; b.textContent = '방 만드는 중…';
-  try { await Net.host(pickMode, +$('#max').value, { time: +$('#time').value * 60000, hp: +$('#hpmax').value, respawn: $('#respawn').value === '1' }); }
+  try { await Net.host(pickMode, 8, { time: +$('#time').value * 60000, hp: +$('#hpmax').value, respawn: $('#respawn').value === '1' }); }
   catch (e) { toast(netErr(e)); }
   b.disabled = false; b.textContent = '방 만들기';
 };
@@ -329,6 +328,9 @@ function renderLobby() {
   if (m) document.querySelectorAll('#team-pick button').forEach(b => b.classList.toggle('on', b.dataset.team === m.team));
   $('#plist').innerHTML = S.players.map((p, i) => `<li><span class="dot" style="background:${hsvCss(p.col)}"></span><span class="nm">${esc(p.name)}${p.id === S.myId ? ' (나)' : ''}</span>${teams ? `<span class="tag ${p.team}">${p.team === 'A' ? '코랄' : '스카이'}</span>` : ''}${i === 0 ? '<span class="tag">방장</span>' : ''}</li>`).join('');
   $('#b-start').classList.toggle('hide', !Net.isHost);
+  const n = S.players.length, teamsOk = !teams || new Set(S.players.map(p => p.team)).size > 1;
+  $('#b-start').disabled = n < 2 || !teamsOk;
+  $('#b-start').textContent = n < 2 ? `2명 이상 모이면 시작할 수 있어요 (지금 ${n}명)` : !teamsOk ? '두 팀 모두 한 명 이상 있어야 해요' : `경기 시작 (${n}명)`;
   $('#wait').classList.toggle('hide', Net.isHost);
   renderSwatches();
 }
@@ -390,14 +392,26 @@ function wIcon(w) {
   }[w.cat] || `<rect x="8" y="13" width="56" height="11" rx="3" fill="#c8d0d4"/><rect x="64" y="16" width="20" height="4" fill="${c}"/><rect x="20" y="22" width="8" height="12" rx="2" fill="#c8d0d4"/><rect x="34" y="22" width="5" height="9" fill="#9fb0b2"/>`;
   return `<svg class="ic" viewBox="0 0 90 39" aria-hidden="true">${sh}</svg>`;
 }
+const THUMB = {};
+const thumbImg = w => THUMB[w.id] ? `<img alt="" src="${THUMB[w.id]}">` : `<img alt="" data-th="${w.id}" hidden>${wIcon(w)}`;
+function fillThumbs(root) {
+  const need = [...root.querySelectorAll('img[data-th]')].map(i => i.dataset.th);
+  if (!need.length) return;
+  const go = () => window.View3D.thumbs([...new Set(need)]).then(map => {
+    Object.assign(THUMB, map);
+    root.querySelectorAll('img[data-th]').forEach(i => { if (THUMB[i.dataset.th]) { i.src = THUMB[i.dataset.th]; i.hidden = false; i.removeAttribute('data-th'); i.nextElementSibling?.tagName === 'svg' && i.nextElementSibling.remove(); } });
+  }).catch(() => { });
+  if (window.View3D?.thumbs) go(); else addEventListener('view3d-ready', go, { once: true });
+}
 function cardHtml(w, sel, idx) {
   const dps = wDps(w);
-  return `<button class="card ${sel ? 'on' : ''}" data-w="${w.id}">${idx ? `<span class="no">${idx}</span>` : ''}${wIcon(w)}<b>${esc(w.name)}</b><span class="ct">${w.cat} · ${({ auto: '연사', semi: '단발', burst: '점사', charge: '충전', melee: '근접', throw: '투척', beam: '지속 광선' })[w.fire]}</span>${statRow('화력', dps / 110)}${statRow('사거리', Math.log(w.range + 1) / Math.log(81))}${statRow('정확도', 1 - w.spread * 6)}<span class="ds">${esc(w.desc)}</span></button>`;
+  return `<button class="card ${sel ? 'on' : ''}" data-w="${w.id}" style="--c:${w.color}">${idx ? `<span class="no">${idx}</span>` : ''}<div class="th">${thumbImg(w)}</div><div class="bd"><b>${esc(w.name)}</b><span class="ct">${w.cat} · ${({ auto: '연사', semi: '단발', burst: '점사', charge: '충전', melee: '근접 · 컨트롤러', throw: '투척', beam: '지속 광선' })[w.fire]}</span>${statRow('화력', dps / 110)}${statRow('사거리', Math.log(w.range + 1) / Math.log(81))}${statRow('정확도', 1 - w.spread * 6)}<span class="ds">${esc(w.desc)}</span></div></button>`;
 }
 function renderGrid(gridSel, chipSel, pickable) {
   $(chipSel).innerHTML = CATS.map(c => `<button data-c="${c}" class="${c === gridCat ? 'on' : ''}">${c}</button>`).join('');
   $(gridSel).innerHTML = WEAPONS.filter(w => gridCat === '전체' || w.cat === gridCat).map(w => { const i = S.picks.indexOf(w.id); return cardHtml(w, pickable && i >= 0, pickable && i >= 0 ? i + 1 : 0); }).join('');
   $(chipSel).onclick = e => { const b = e.target.closest('[data-c]'); if (b) { gridCat = b.dataset.c; renderGrid(gridSel, chipSel, pickable); } };
+  fillThumbs($(gridSel));
 }
 $('#lo-grid').onclick = e => {
   const b = e.target.closest('[data-w]'); if (!b || S.sentLoadout) return;
@@ -407,10 +421,11 @@ $('#lo-grid').onclick = e => {
 };
 function renderLoadout() {
   renderGrid('#lo-grid', '#chips', true);
-  [0, 1].forEach(i => { const w = WMAP[S.picks[i]]; const el = $('#slot' + i); el.textContent = w ? w.name : `${i + 1}번 무기`; el.classList.toggle('full', !!w); });
+  [0, 1].forEach(i => { const w = WMAP[S.picks[i]]; const el = $('#slot' + i); el.innerHTML = w ? `${thumbImg(w)}<div><small>${i + 1}번 무기</small>${esc(w.name)}</div>` : `<div><small>${i + 1}번 무기</small>비어 있음</div>`; el.style.setProperty('--c', w?.color || ''); el.classList.toggle('full', !!w); });
+  fillThumbs($('.slots'));
   const b = $('#b-ready');
   if (S.sentLoadout) { b.disabled = true; b.textContent = '다른 참가자를 기다리는 중…'; }
-  else { b.disabled = S.picks.length < 1; b.textContent = S.picks.length ? (S.solo ? '솔로 경기 시작' : '준비 완료') : '무기를 골라 주세요 (최대 2개)'; }
+  else { b.disabled = S.picks.length < 1; b.textContent = S.picks.length ? (S.solo ? '솔로 연습 시작' : '준비 완료') : '무기를 골라 주세요 (최대 2개)'; }
 }
 function openLoadout(ms) {
   S.sentLoadout = false;
@@ -498,6 +513,8 @@ const Game = {
     $('#feed').innerHTML = '';
     $('#b-device').classList.toggle('hide', !this.dev);
     $('#ws1').classList.toggle('hide', this.slots.length < 2);
+    $('#solo-row').classList.toggle('hide', kind !== 'solo'); $('.hpwrap').classList.toggle('hide', kind === 'solo');
+    this.controls();
     show('s-game'); resize();
     this.setBanner('3', ms);
     const cd = now() + ms; this.cdEnd = cd;
@@ -517,8 +534,8 @@ const Game = {
   },
   go(ms) {
     this.live = true; this.t0 = now(); this.endAt = ms ? now() + ms : 0;
-    this.setBanner('시작!', 900);
-    if (this.kind === 'solo') this.nextWave();
+    if (this.kind === 'solo') { this.setBanner('자유 연습', 1800, '적 추가 버튼으로 드론을 불러보세요'); this.spawn('d', true); }
+    else this.setBanner('시작!', 900);
   },
   stop() {
     this.on = false; this.live = false; this.trig = false;
@@ -622,9 +639,9 @@ const Game = {
     this.pendSpawn = plan.length;
     plan.forEach((k, i) => setTimeout(() => { this.pendSpawn--; if (this.on && this.live) this.spawn(k); }, 1200 + i * 700));
   },
-  spawn(k) {
+  spawn(k, front) {
     const T = { d: { hp: 30, size: .45, spd: 14, dmg: 5, fi: 4200, c: '#ff5a47' }, f: { hp: 20, size: .35, spd: 30, dmg: 4, fi: 3200, c: '#ffd23d' }, t: { hp: 90, size: .7, spd: 8, dmg: 9, fi: 5200, c: '#e47aff' }, B: { hp: 700, size: 2.2, spd: 6, dmg: 12, fi: 2600, c: '#ff3d5e' } }[k];
-    this.drones.push({ k, ...T, max: T.hp, yaw: (this.yaw + rnd(-150, 150) + 360) % 360, pitch: rnd(-5, 22), dist: k === 'B' ? 16 : rnd(7, 14), tDist: rnd(5, 12), vy: rnd(-1, 1) * T.spd, nextFire: now() + rnd(1500, T.fi), charge: 0, mode: 'shoot', frz: 0, burn: 0, dead: false, spin: rnd(0, 6) });
+    this.drones.push({ k, ...T, max: T.hp, yaw: (this.yaw + (front ? rnd(-35, 35) : rnd(-150, 150)) + 360) % 360, pitch: rnd(-5, 22), dist: k === 'B' ? 16 : rnd(7, 14), tDist: rnd(5, 12), vy: rnd(-1, 1) * T.spd, nextFire: now() + rnd(1500, T.fi), charge: 0, mode: 'shoot', frz: 0, burn: 0, dead: false, spin: rnd(0, 6) });
   },
   updDrones(dt, t) {
     for (const d of this.drones) {
@@ -637,16 +654,17 @@ const Game = {
       d.dist += (d.tDist - d.dist) * Math.min(1, dt / 1200) * slow;
       d.spin += dt / 80;
       if (!d.charge && t >= d.nextFire) {
-        d.mode = d.k !== 'B' && Math.random() < .35 ? 'ram' : 'shoot';
-        d.charge = t + (d.mode === 'ram' ? 2200 : 1100) / slow;
+        d.mode = this.kind === 'solo' ? (d.k !== 'B' && Math.random() < .5 ? 'ram' : 'idle') : d.k !== 'B' && Math.random() < .35 ? 'ram' : 'shoot';
+        d.charge = d.mode === 'idle' ? 0 : t + (d.mode === 'ram' ? 2600 : 1100) / slow;
+        if (d.mode === 'idle') d.nextFire = t + d.fi * rnd(.6, 1.2);
         if (d.mode === 'ram') { d.tDist = 1.4; d.vy *= .2; }
       }
       if (d.charge && t >= d.charge) {
         d.charge = 0; d.nextFire = t + d.fi * rnd(.8, 1.3);
-        if (d.mode !== 'ram') V3()?.droneShot(d);
-        this.hurt(d.mode === 'ram' ? d.dmg * 2 : d.dmg);
+        if (d.mode === 'shoot') { V3()?.droneShot(d); this.hurt(d.dmg); }
+        else if (d.mode === 'ram' && this.kind !== 'solo') this.hurt(d.dmg * 2);
         if (d.mode === 'ram') { d.tDist = rnd(6, 12); d.mode = 'shoot'; }
-        if (d.k === 'B' && Math.random() < .5 && this.drones.filter(x => !x.dead).length < 6) this.spawn('f');
+        if (d.k === 'B' && this.kind !== 'solo' && Math.random() < .5 && this.drones.filter(x => !x.dead).length < 6) this.spawn('f');
       }
     }
     if (this.live && this.wave && !this.pendSpawn && this.drones.length && this.drones.every(d => d.dead) && !this._waveWait) {
@@ -701,7 +719,14 @@ const Game = {
     const s = this.cur(), w = s?.w; if (!w?.mag || s.reloadEnd || s.ammo >= w.mag) return;
     s.reloadEnd = now() + w.reload * (now() < this.frozenUntil ? 1.5 : 1); s.held = 0; s.burst = 0; V3()?.reload(s.reloadEnd - now());
   },
-  swap(i) { if (i === this.slot || !this.slots[i]) return; const s = this.cur(); s.held = 0; s.burst = 0; this.slot = i; V3()?.setWeapon(this.cur().w); },
+  swap(i) { if (i === this.slot || !this.slots[i]) return; const s = this.cur(); s.held = 0; s.burst = 0; this.slot = i; V3()?.setWeapon(this.cur().w); this.controls(); },
+  controls() { const m = this.cur()?.w.fire === 'melee'; $('#b-fire').classList.toggle('hide', m); $('#pad').classList.toggle('hide', !m); },
+  swingDir: 0,
+  padSwing(dx) {
+    if (!this.canAct()) return;
+    const s = this.cur(), t = now(); if (s.w.fire !== 'melee' || t - s.last < this.interval(s.w, t)) return;
+    this.swingDir = dx; this.shoot(s, t);
+  },
   useDevice() {
     if (!this.dev || !this.canAct()) return;
     this.dev--; const t = now();
@@ -746,7 +771,7 @@ const Game = {
     let dmg = w.dmg;
     if (w.falloff && tg) dmg = Math.round(dmg * (1 - clamp(tg.dist / w.range, 0, 1) * .6));
     const v = V3();
-    if (v) { if (w.fire === 'melee') v.melee(w); else if (w.fire === 'throw') v.throwIt(w, inRange ? tg.dist : 12, inRange ? tg.dist / w.speed * 1000 : 450); else v.fire(w, inRange ? tg.dist : 40); }
+    if (v) { if (w.fire === 'melee') v.melee(w, this.swingDir); else if (w.fire === 'throw') v.throwIt(w, inRange ? tg.dist : 12, inRange ? tg.dist / w.speed * 1000 : 450); else v.fire(w, inRange ? tg.dist : 40); }
     else if (w.fire === 'melee') this.fx.push({ k: 'slash', t, life: 220, c: w.color, dir: Math.random() < .5 ? 1 : -1 });
     else if (w.fire === 'throw') this.fx.push({ k: 'proj', t, life: inRange ? tg.dist / w.speed * 1000 : 450, c: w.color, w: w.id });
     else this.fx.push({ k: 'tracer', t, life: 110, c: w.color });
@@ -895,7 +920,7 @@ const Game = {
     const hp = this.kind === 'solo' ? this.hp : (me()?.hp ?? MAX_HP), hmax = this.kind === 'solo' ? MAX_HP : (S.room?.hp || MAX_HP);
     $('#hp i').style.width = clamp(hp / hmax * 100, 0, 100) + '%'; const ht = String(Math.ceil(hp)); if ($('#hp-t').textContent !== ht) $('#hp-t').textContent = ht;
     let info;
-    if (this.kind === 'solo') info = `솔로 · ${this.wave || 1} 웨이브 · 남은 드론 ${this.drones.filter(d => !d.dead).length} · 처치 ${this.kills}${this.gyro ? '' : ' · 화면을 끌어 둘러보기'}`;
+    if (this.kind === 'solo') info = `솔로 연습 · 적 ${this.drones.filter(d => !d.dead).length} · 처치 ${this.kills}${this.gyro ? '' : ' · 화면을 끌어 둘러보기'}`;
     else {
       const alive = S.players.filter(p => p.alive), left = this.endAt ? Math.max(0, Math.ceil((this.endAt - t) / 1000)) : 0;
       const tm = this.endAt ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '';
@@ -937,6 +962,25 @@ fireBtn.addEventListener('contextmenu', e => e.preventDefault());
 $('#ws0').onclick = () => Game.swap(0);
 $('#ws1').onclick = () => Game.swap(1);
 $('#b-reload').onclick = () => Game.reload();
+$('#b-add').onclick = () => { if (Game.live && Game.drones.filter(d => !d.dead).length < 12) Game.spawn(['d', 'd', 'f', 't'][Math.floor(Math.random() * 4)], true); else if (Game.live) toast('적은 한 번에 12마리까지 불러올 수 있어요'); };
+$('#b-boss').onclick = () => { if (!Game.live) return; if (Game.drones.some(d => !d.dead && d.k === 'B')) return toast('보스는 한 번에 하나만 불러올 수 있어요'); Game.spawn('B', true); };
+{
+  const pad = $('#pad'), knob = $('#pad-k'); let hist = [], id = null;
+  const at = e => { const r = pad.getBoundingClientRect(), R = r.width / 2; let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } return [x, y]; };
+  pad.addEventListener('pointerdown', e => { e.preventDefault(); audio(); id = e.pointerId; pad.setPointerCapture?.(id); hist = []; move(e); });
+  const move = e => {
+    if (e.pointerId !== id) return;
+    const [x, y] = at(e), t = now();
+    knob.style.transform = `translate(${x * 120}%, ${y * 120}%)`;
+    V3()?.pad(x, y, true);
+    hist.push([t, x, y]); while (hist.length && t - hist[0][0] > 120) hist.shift();
+    const h = hist[0]; const dt = (t - h[0]) / 1000;
+    if (dt > .03) { const sp = Math.hypot(x - h[1], y - h[2]) / dt; if (sp > 5) { Game.padSwing(x - h[1] || 1); hist = [[t, x, y]]; } }
+  };
+  pad.addEventListener('pointermove', move);
+  const up = e => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; V3()?.pad(0, 0, false); };
+  pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
+}
 $('#b-device').onclick = () => Game.useDevice();
 $('#b-quit').onclick = () => {
   modal(`<h3 style="margin-top:0">경기에서 나갈까요?</h3><p class="hint">${S.solo ? '이번 기록은 저장되지 않아요.' : Net.isHost ? '방장이 나가면 방이 닫혀요.' : '다시 들어올 수 없어요.'}</p><button id="q-yes" class="pri wide">나가기</button><button id="q-no" class="wide">계속하기</button>`);
