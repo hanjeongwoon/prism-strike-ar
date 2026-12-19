@@ -341,7 +341,8 @@ const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 let manualYaw = 0, manualPitch = 0, useGyro = false, active = false, mode = 'solo', camVideo = false;
 // ---------- WebXR AR (안드로이드 ARCore): 실제 화각과 위치·회전을 추적 ----------
 let xrOk = false, xrOn = false, xrSession = null, xrFrameCb = null;
-navigator.xr?.isSessionSupported?.('immersive-ar').then(v => { xrOk = !!v; }).catch(() => { });
+let xrWhy = !window.isSecureContext ? 'https가 아님' : !navigator.xr ? '이 브라우저는 WebXR 미지원' : '확인 중';
+navigator.xr?.isSessionSupported?.('immersive-ar').then(v => { xrOk = !!v; xrWhy = v ? '사용 가능' : '이 기기/브라우저는 AR 미지원'; }).catch(e => { xrWhy = '확인 실패: ' + (e?.name || e); });
 
 function dirFrom(yaw, pitch, dist) { const y = yaw * D2R, p = pitch * D2R; return new THREE.Vector3(Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p)).multiplyScalar(dist).add(xrOn ? xrOrigin : ZERO); }
 const ZERO = new THREE.Vector3(), xrOrigin = new THREE.Vector3();
@@ -363,6 +364,8 @@ const View3D = {
   },
   stop() { if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
   get xrOk() { return xrOk; },
+  get xrWhy() { return xrWhy; },
+  xrErr: '',
   get xr() { return xrOn; },
   // 버튼을 누른 바로 그 순간에 불러야 해요 (브라우저 규칙)
   startXR(onFrame, onEnd) {
@@ -377,7 +380,7 @@ const View3D = {
         renderer.setAnimationLoop(t => xrFrameCb?.(t));
         ses.addEventListener('end', () => { xrOn = false; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); onEnd?.(); });
         return true;
-      }).catch(() => false);
+      }).catch(e => { View3D.xrErr = (e?.name || '') + ' ' + (e?.message || e); return false; });
   },
   setLook(yaw, pitch) { manualYaw = yaw; manualPitch = pitch; },
   setWeapon(w) {

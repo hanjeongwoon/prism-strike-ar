@@ -433,7 +433,8 @@ function openLoadout(ms) {
   S.picks = store.get('picks', ['pulse', 'saber']).filter(id => WMAP[id]).slice(0, 2);
   gridCat = '전체';
   $('#b-lo-back').classList.toggle('hide', !S.solo);
-  $('#xr-opt').classList.toggle('hide', !(S.solo && window.View3D?.xrOk)); $('#xr-on').checked = store.get('xr', true);
+  $('#xr-opt').classList.toggle('hide', !S.solo); $('#xr-on').checked = store.get('xr', true);
+  const xs = () => { const v = window.View3D; $('#xr-st').textContent = `AR 상태: ${v ? v.xrWhy : '불러오는 중'}${v?.xrErr ? ' · 시작 실패: ' + v.xrErr : ''}`; $('#xr-on').disabled = !v?.xrOk; }; xs(); setTimeout(xs, 800);
   clearInterval(loTimer);
   loEnd = ms ? now() + ms : 0;
   renderLoadoutTimer();
@@ -462,6 +463,7 @@ $('#b-ready').onclick = async () => {
       // 안드로이드: 실제 공간 추적 AR
       const ok = await v.startXR(t => Game.frame(t), () => { if (Game.on) leaveAll(); });
       if (ok) { Game.start('solo', 3500); setTimeout(() => Game.go(0), 3500); return; }
+      toast('AR을 시작하지 못했어요: ' + (v.xrErr || '알 수 없음') + '. 일반 모드로 시작해요', 5000);
     }
     await Game.askMotion(); Game.start('solo', 3500); setTimeout(() => Game.go(0), 3500);
   }
