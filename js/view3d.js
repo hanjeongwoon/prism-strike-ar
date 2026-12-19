@@ -21,6 +21,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
+const camFx = new THREE.Group(); camera.add(camFx); // 화면에 붙어 움직이는 총알
 
 // 금속 반사용 환경광
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -312,23 +313,23 @@ function flash(pos, color, r = 1, life = 350) {
 const beamGeo = cyl(1, 1, 1, 8); beamGeo.translate(0, .5, 0); beamGeo.rotateX(Math.PI / 2); // lookAt은 +Z가 목표를 향해요
 // 날아가는 총알: 빛나는 꼬리 + 밝은 머리
 const headMat = c => new THREE.SpriteMaterial({ map: sparkTex, color: new THREE.Color(c).multiplyScalar(5), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-function tracer(from, to, color, width, speed = 70) {
-  const dist = from.distanceTo(to), life = Math.max(90, dist / speed * 1000), len = Math.min(2.2, dist * .35);
+function tracer(from, to, color, width, speed = 70, parent = scene) {
+  const dist = from.distanceTo(to), life = Math.min(320, Math.max(90, dist / speed * 1000)), len = Math.min(2.5, dist * .3);
   const dir = to.clone().sub(from).normalize();
   const tail = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   const head = new THREE.Sprite(headMat(color)); head.scale.setScalar(width * 9);
-  const g = new THREE.Group(); g.add(tail); g.add(head); scene.add(g);
-  const p = new THREE.Vector3(), q = new THREE.Vector3();
+  const g = new THREE.Group(); g.add(tail); g.add(head); parent.add(g);
+  const p = new THREE.Vector3(), q = new THREE.Vector3(), qd = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
   fx.push({ o: g, t: performance.now(), life, upd(k) {
     p.copy(from).addScaledVector(dir, dist * k);
     const l = Math.min(len, dist * k); q.copy(p).addScaledVector(dir, -l);
-    tail.position.copy(q); tail.lookAt(p); tail.scale.set(width, width, Math.max(.001, l));
+    tail.position.copy(q); tail.quaternion.copy(qd); tail.scale.set(width, width, Math.max(.001, l));
     head.position.copy(p);
   } });
 }
-function bolt(from, to, color, width = .012, life = 120) {
+function bolt(from, to, color, width = .012, life = 120, parent = scene) {
   const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-  m.position.copy(from); m.lookAt(to); m.scale.set(width, width, from.distanceTo(to)); scene.add(m);
+  parent.add(m); m.position.copy(from); m.lookAt(parent === scene ? to : to.clone().applyMatrix4(parent.matrixWorld)); m.scale.set(width, width, from.distanceTo(to));
   fx.push({ o: m, t: performance.now(), life, upd(k) { m.material.opacity = 1 - k; m.scale.x = m.scale.y = width * (1 - k * .7); } });
 }
 
@@ -356,7 +357,7 @@ const View3D = {
     video.addEventListener('loadedmetadata', fitVideo);
     useGyro = false; ori.has = false;
   },
-  stop() { active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => scene.remove(f.o)); if (vtex) { vtex.dispose(); vtex = null; } },
+  stop() { active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
   setLook(yaw, pitch) { manualYaw = yaw; manualPitch = pitch; },
   setWeapon(w) {
     if (heldId === w.id) return;
@@ -377,19 +378,19 @@ const View3D = {
   },
   fire(w, dist) {
     kick = 1;
-    const from = muzzleWorld(new THREE.Vector3()), to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3());
+    camera.updateMatrixWorld(); const from = camera.worldToLocal(muzzleWorld(new THREE.Vector3())), to = new THREE.Vector3(0, 0, -Math.min(dist || 40, 60));
     const big = w.dmg >= 40 || w.fire === 'charge';
-    tracer(from, to, w.color, big ? .035 : .018, big ? 90 : 70);
-    if (w.id === 'shotgun') for (let i = 0; i < 5; i++) tracer(from, to.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(.6)), w.color, .012, 60);
-    if (big) bolt(from, to, w.color, .01, 160);
-    flash(from, w.color, big ? .035 : .022, 70);
+    tracer(from, to, w.color, big ? .035 : .018, big ? 160 : 120, camFx);
+    if (w.id === 'shotgun') for (let i = 0; i < 5; i++) tracer(from, to.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), 0).multiplyScalar(.6)), w.color, .012, 100, camFx);
+    if (big) bolt(from, to, w.color, .01, 160, camFx);
+    flash(muzzleWorld(new THREE.Vector3()), w.color, big ? .035 : .022, 70);
   },
   melee(w, dir) { swing = 1; swingDir = dir ? Math.sign(dir) || 1 : -swingDir; },
   pad(x, y, on, sens = 1) { padX = x * sens; padY = y * sens; padOn = on; },
   throwIt(w, dist, ms) {
     throwHide = 1;
-    const o = throwModel(w); o.scale.setScalar(1.4); scene.add(o);
-    const from = muzzleWorld(new THREE.Vector3()), to = aimPoint(Math.min(dist || 12, 40), new THREE.Vector3());
+    const o = throwModel(w); o.scale.setScalar(1.4); camFx.add(o);
+    camera.updateMatrixWorld(); const from = camera.worldToLocal(muzzleWorld(new THREE.Vector3())), to = new THREE.Vector3(0, 0, -Math.min(dist || 12, 40));
     fx.push({ o, t: performance.now(), life: ms, upd(k) { o.position.lerpVectors(from, to, k); o.position.y += Math.sin(k * Math.PI) * .15; o.rotation.z += .5; o.rotation.y += w.id === 'disc' ? .3 : 0; } });
   },
   impact(dist, color) { const p = aimPoint(dist, new THREE.Vector3()); burst(p, color, 18, 3, .12, 400); flash(p, color, .25, 200); },
@@ -427,10 +428,14 @@ const View3D = {
     if (held) {
       const w = held.userData.w, bob = Math.sin(now / 420) * .006, melee = w.fire === 'melee';
       kick = Math.max(0, kick - dt * 9); swing = Math.max(0, swing - dt * 3.2); throwHide = Math.max(0, throwHide - dt * 2.2);
-      const rk = reloadT && now - reloadT < reloadDur ? Math.sin((now - reloadT) / reloadDur * Math.PI) : 0;
+      const rp = reloadT && now - reloadT < reloadDur ? (now - reloadT) / reloadDur : -1;
+      const sm = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+      const rk = rp < 0 ? 0 : sm(0, .22, rp) * (1 - sm(.78, 1, rp)); // 내렸다가 올리기
+      const clack = rp < 0 ? 0 : Math.sin(Math.min(1, Math.max(0, (rp - .42) / .14)) * Math.PI); // 탄창 끼우는 순간 톡
       const portrait = W < H;
       held.position.set(portrait ? .12 : .24, (portrait ? -.17 : -.14) + bob - rk * .1 - throwHide * .15, -.38 + kick * .04);
-      held.rotation.set(kick * .12 + rk * .5, .04, 0);
+      held.rotation.set(kick * .12 + rk * .28 + clack * .06, .04 - rk * .15, rk * .55);
+      held.position.y += clack * .018; held.position.x -= rk * .03;
       if (melee) {
         padSX += ((padOn ? padX : 0) - padSX) * Math.min(1, dt * 12); padSY += ((padOn ? padY : 0) - padSY) * Math.min(1, dt * 12);
         const s = Math.sin(swing * Math.PI) * (padOn ? .55 : 1);
@@ -454,7 +459,7 @@ const View3D = {
       if (Math.random() < .3) burst(to, w.color, 4, 1.5, .1, 300);
     } else if (beamMesh) beamMesh.visible = false;
     // 이펙트 진행
-    for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { scene.remove(f.o); fx.splice(i, 1); } else f.upd(k, dt); }
+    for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
     composer.render();
   },
 };
