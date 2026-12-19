@@ -52,6 +52,17 @@
     <label class="fld">최대 인원
       <select id="max"></select>
     </label>
+    <div class="two">
+      <label class="fld">경기 시간
+        <select id="time"><option value="3">3분</option><option value="5" selected>5분</option><option value="7">7분</option><option value="10">10분</option><option value="15">15분</option></select>
+      </label>
+      <label class="fld">체력
+        <select id="hpmax"><option value="50">50</option><option value="100" selected>100</option><option value="150">150</option><option value="200">200</option><option value="300">300</option></select>
+      </label>
+    </div>
+    <label class="fld">부활
+      <select id="respawn"><option value="1" selected>20초 뒤 부활 · 처치 수로 승부</option><option value="0">부활 없음 · 마지막 생존자 승리</option></select>
+    </label>
     <button id="b-make" class="pri wide">방 만들기</button>
   </div>
 </section>
@@ -72,6 +83,7 @@
       <strong id="room-code">-----</strong>
       <button id="b-copy" class="ghost sm">복사</button>
     </div>
+    <p id="rules" class="hint" style="margin:10px 0 0"></p>
     <div id="team-pick" class="teams hide">
       <button data-team="A" class="tA">코랄 팀</button>
       <button data-team="B" class="tB">스카이 팀</button>

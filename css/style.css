@@ -17,6 +17,7 @@ h3{font-size:18px;margin:22px 0 8px}
 .fld input,.fld select{display:block;width:100%;margin-top:6px;height:50px;padding:0 14px;border-radius:12px;border:2px solid var(--ln);background:var(--pn);font-size:17px}
 input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
 .code{text-transform:uppercase;letter-spacing:.3em;font-size:24px!important;text-align:center;font-family:"Black Han Sans",sans-serif}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .btns{display:grid;gap:10px}
 button{min-height:48px;border-radius:14px;border:2px solid var(--ln);background:var(--pn2);font-weight:700;font-size:17px;padding:0 16px;cursor:pointer;touch-action:manipulation}
 button:active{transform:scale(.98)}

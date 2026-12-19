@@ -14,7 +14,7 @@ const MODES = {
   pure: { name: '무기전', desc: '쿨다운 장치 없이 오직 무기만으로 싸우는 개인전.', device: false, teams: false },
   solo: { name: '솔로 모드', desc: '혼자서 주변을 날아다니는 드론과 보스를 상대해요.', device: true, teams: false },
 };
-const DEVICE_USES = 2, DEVICE_MS = 5000, MATCH_MS = 5 * 60000, LOADOUT_MS = 25000, MAX_HP = 100;
+const RESPAWN_MS = 20000, DEVICE_USES = 2, DEVICE_MS = 5000, MATCH_MS = 5 * 60000, LOADOUT_MS = 25000, MAX_HP = 100;
 
 function rgb2hsv(r, g, b) {
   r /= 255; g /= 255; b /= 255;
@@ -88,7 +88,7 @@ $('#modes').onclick = e => { const b = e.target.closest('[data-m]'); if (b) { pi
 $('#max').innerHTML = [2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}" ${n === 8 ? 'selected' : ''}>${n}명</option>`).join('');
 $('#b-make').onclick = async () => {
   const b = $('#b-make'); b.disabled = true; b.textContent = '방 만드는 중…';
-  try { await Net.host(pickMode, +$('#max').value); }
+  try { await Net.host(pickMode, +$('#max').value, { time: +$('#time').value * 60000, hp: +$('#hpmax').value, respawn: $('#respawn').value === '1' }); }
   catch (e) { toast(netErr(e)); }
   b.disabled = false; b.textContent = '방 만들기';
 };
@@ -113,7 +113,7 @@ const PREFIX = 'przmstrike-v1-';
 const CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const Net = {
   peer: null, isHost: false, conn: null, conns: new Map(),
-  host(mode, max) {
+  host(mode, max, opts) {
     return new Promise((res, rej) => {
       if (!window.Peer) return rej(new Error('network'));
       this.reset();
@@ -123,7 +123,7 @@ const Net = {
         let opened = false;
         p.on('open', id => {
           opened = true; this.peer = p; this.isHost = true; S.myId = id;
-          Host.init(code, mode, max);
+          Host.init(code, mode, max, opts);
           Host.handle(id, { t: 'hello', name: S.name, col: S.col });
           res(code);
         });
@@ -164,14 +164,14 @@ const Net = {
 // 방장 쪽 로직: 체력, 승패를 모두 여기서 판정
 const Host = {
   room: null, P: new Map(), timers: [], dot: null,
-  init(code, mode, max) { this.room = { code, mode, max, phase: 'lobby' }; this.P.clear(); },
+  init(code, mode, max, o = {}) { this.room = { code, mode, max, phase: 'lobby', time: clamp(o.time || MATCH_MS, 60000, 1800000), hp: clamp(o.hp || MAX_HP, 10, 500), respawn: !!o.respawn }; this.P.clear(); },
   stop() { this.timers.forEach(clearTimeout); this.timers = []; clearInterval(this.dot); this.dot = null; this.room = null; this.P.clear(); },
   accept(c) {
     c.on('data', d => this.handle(c.peer, d, c));
     c.on('close', () => { Net.conns.delete(c.peer); const p = this.P.get(c.peer); if (p) { this.P.delete(c.peer); this.feed(`${p.name} 님이 나갔어요`); this.state(); this.checkWin(); this.checkReady(); } });
   },
   bc(msg) { for (const c of Net.conns.values()) { if (c.open) try { c.send(msg) } catch { } } Client.handle(msg); },
-  list() { return [...this.P.values()].map(({ id, name, col, team, hp, alive, ready, kills }) => ({ id, name, col, team, hp, alive, ready, kills })); },
+  list() { return [...this.P.values()].map(({ id, name, col, team, hp, alive, ready, kills, deaths }) => ({ id, name, col, team, hp, alive, ready, kills, deaths })); },
   state() { if (this.room) this.bc({ t: 'state', room: this.room, players: this.list() }); },
   feed(text) { this.bc({ t: 'feed', text }); },
   phase(phase, ms, extra = {}) { this.room.phase = phase; this.state(); this.bc({ t: 'phase', phase, ms, ...extra }); },
@@ -187,7 +187,7 @@ const Host = {
       if (this.P.size >= R.max) { c?.send({ t: 'reject', why: 'full' }); setTimeout(() => c?.close(), 300); return; }
       if (c) Net.conns.set(from, c);
       const ta = [...this.P.values()].filter(x => x.team === 'A').length;
-      this.P.set(from, { id: from, name: this.cleanName(d.name), col: this.cleanCol(d.col), team: ta <= this.P.size - ta ? 'A' : 'B', hp: MAX_HP, alive: true, ready: false, kills: 0, loadout: null });
+      this.P.set(from, { id: from, name: this.cleanName(d.name), col: this.cleanCol(d.col), team: ta <= this.P.size - ta ? 'A' : 'B', hp: this.room.hp, alive: true, ready: false, kills: 0, deaths: 0, loadout: null });
       if (c) c.send({ t: 'welcome', id: from });
       else Client.handle({ t: 'welcome', id: from });
       this.feed(`${this.cleanName(d.name)} 님이 들어왔어요`);
@@ -212,11 +212,11 @@ const Host = {
   checkReady() { if (this.room?.phase === 'loadout' && this.P.size && [...this.P.values()].every(p => p.ready)) { this.timers.forEach(clearTimeout); this.timers = []; this.countdown(); } },
   countdown() {
     if (this.room.phase !== 'loadout') return;
-    this.P.forEach(p => { p.hp = MAX_HP; p.alive = true; p.kills = 0; p.burnUntil = 0; });
+    this.P.forEach(p => { p.hp = this.room.hp; p.alive = true; p.kills = 0; p.deaths = 0; p.burnUntil = 0; });
     this.phase('countdown', 3500);
     this.later(() => {
-      this.phase('play', MATCH_MS);
-      this.later(() => this.timeUp(), MATCH_MS);
+      this.phase('play', this.room.time);
+      this.later(() => this.timeUp(), this.room.time);
       clearInterval(this.dot);
       this.dot = setInterval(() => this.burnTick(), 500);
     }, 3500);
@@ -236,7 +236,13 @@ const Host = {
     if (!b.alive) return;
     b.hp = Math.max(0, Math.round((b.hp - dmg) * 10) / 10);
     this.bc({ t: 'hurt', id: b.id, by: a?.name || '', dmg });
-    if (b.hp <= 0) { b.alive = false; if (a) a.kills++; this.feed(`${a?.name || '?'} ▸ ${b.name}${wname ? ' · ' + wname : ''}`); }
+    if (b.hp <= 0) {
+      b.alive = false; b.deaths++; b.burnUntil = 0; if (a) a.kills++;
+      this.feed(`${a?.name || '?'} ▸ ${b.name}${wname ? ' · ' + wname : ''}`);
+      const ms = this.room.respawn ? RESPAWN_MS : 0;
+      this.bc({ t: 'down', id: b.id, by: a?.id || '', ms });
+      if (ms) this.later(() => { if (this.room?.phase === 'play' && this.P.get(b.id) === b) { b.hp = this.room.hp; b.alive = true; this.state(); } }, ms);
+    }
     this.state(); this.checkWin();
   },
   burnTick() {
@@ -244,7 +250,7 @@ const Host = {
     this.P.forEach(b => { if (b.alive && b.burnUntil > t) this.damage(b, 3, this.P.get(b.burnBy), '화상'); });
   },
   checkWin() {
-    const R = this.room; if (!R || R.phase !== 'play') return;
+    const R = this.room; if (!R || R.phase !== 'play' || R.respawn) return;
     const alive = [...this.P.values()].filter(p => p.alive);
     if (MODES[R.mode].teams) {
       const ts = new Set(alive.map(p => p.team));
@@ -253,6 +259,15 @@ const Host = {
   },
   timeUp() {
     const R = this.room; if (!R || R.phase !== 'play') return;
+    if (R.respawn) {
+      const ps = [...this.P.values()];
+      if (MODES[R.mode].teams) {
+        const k = t => ps.filter(p => p.team === t).reduce((s, p) => s + p.kills, 0), a = k('A'), b = k('B');
+        return this.end(a === b ? `시간 종료 · 무승부 (${a}:${b})` : `${a > b ? '코랄' : '스카이'} 팀 승리! (${a}:${b})`);
+      }
+      ps.sort((x, y) => (y.kills - x.kills) || (x.deaths - y.deaths));
+      return this.end(ps.length > 1 && ps[0].kills === ps[1].kills && ps[0].deaths === ps[1].deaths ? '시간 종료 · 무승부' : `${ps[0]?.name || ''} 승리! (처치 ${ps[0]?.kills | 0})`);
+    }
     const alive = [...this.P.values()].filter(p => p.alive);
     if (MODES[R.mode].teams) {
       const sum = t => alive.filter(p => p.team === t).reduce((s, p) => s + p.hp, 0);
@@ -265,10 +280,10 @@ const Host = {
   },
   end(title) {
     this.timers.forEach(clearTimeout); this.timers = []; clearInterval(this.dot);
-    const rank = this.list().sort((a, b) => (b.alive - a.alive) || (b.hp - a.hp) || (b.kills - a.kills));
+    const rank = this.list().sort(this.room.respawn ? (a, b) => (b.kills - a.kills) || (a.deaths - b.deaths) : (a, b) => (b.alive - a.alive) || (b.hp - a.hp) || (b.kills - a.kills));
     this.phase('end', 0, { title, rank });
   },
-  toLobby() { this.timers.forEach(clearTimeout); this.timers = []; this.P.forEach(p => { p.ready = false; p.hp = MAX_HP; p.alive = true; }); this.phase('lobby', 0); },
+  toLobby() { this.timers.forEach(clearTimeout); this.timers = []; this.P.forEach(p => { p.ready = false; p.hp = this.room.hp; p.alive = true; }); this.phase('lobby', 0); },
 };
 
 // 모든 참가자(방장 포함) 쪽 메시지 처리
@@ -284,6 +299,7 @@ const Client = {
     else if (d.t === 'feed') Game.feed(String(d.text || ''));
     else if (d.t === 'hurt' && d.id === S.myId) Game.hurt(+d.dmg || 0, String(d.by || ''));
     else if (d.t === 'status' && d.id === S.myId && d.kind === 'freeze') Game.freeze(+d.ms || 3000);
+    else if (d.t === 'down') Game.down(d);
   },
 };
 const me = () => S.players.find(p => p.id === S.myId);
@@ -305,6 +321,7 @@ function renderLobby() {
   $('#room-code').textContent = R.code || '-----';
   $('#lobby-mode').textContent = MODES[R.mode]?.name + ' 대기실';
   $('#pcount').textContent = `${S.players.length} / ${R.max}`;
+  $('#rules').textContent = `경기 ${Math.round((R.time || MATCH_MS) / 60000)}분 · 체력 ${R.hp || MAX_HP} · ${R.respawn ? '20초 뒤 부활, 처치 수로 승부' : '부활 없음, 마지막 생존자 승리'}`;
   const teams = MODES[R.mode]?.teams;
   $('#team-pick').classList.toggle('hide', !teams);
   const m = me();
@@ -429,7 +446,7 @@ function showEnd(title, rank) {
   S.phase = 'end';
   $('#end-title').textContent = title;
   $('#end-sub').textContent = S.solo ? '' : MODES[S.room?.mode]?.name || '';
-  $('#end-list').innerHTML = rank.map((p, i) => `<li><span class="tag">${i + 1}</span>${p.col ? `<span class="dot" style="background:${hsvCss(p.col)}"></span>` : ''}<span class="nm">${esc(p.name)}${p.id === S.myId ? ' (나)' : ''}</span><span class="tag">${esc(p.stat ?? `처치 ${p.kills | 0} · 체력 ${Math.ceil(p.hp)}`)}</span></li>`).join('');
+  $('#end-list').innerHTML = rank.map((p, i) => `<li><span class="tag">${i + 1}</span>${p.col ? `<span class="dot" style="background:${hsvCss(p.col)}"></span>` : ''}<span class="nm">${esc(p.name)}${p.id === S.myId ? ' (나)' : ''}</span><span class="tag">${esc(p.stat ?? (S.room?.respawn ? `처치 ${p.kills | 0} · 쓰러짐 ${p.deaths | 0}` : `처치 ${p.kills | 0} · 체력 ${Math.ceil(p.hp)}`))}</span></li>`).join('');
   $('#b-again').classList.toggle('hide', !S.solo && !Net.isHost);
   $('#b-again').textContent = S.solo ? '다시 도전' : '대기실로 돌아가기';
   show('s-end');
@@ -512,7 +529,11 @@ const Game = {
   hurt(dmg, by) {
     if (this.kind === 'solo') { this.hp = Math.max(0, this.hp - dmg); if (this.hp <= 0) this.soloOver(false); }
     const v = $('#vig'); v.classList.remove('hit'); void v.offsetWidth; v.classList.add('hit'); setTimeout(() => v.classList.remove('hit'), 120);
-    sfx('hurt'); buzz(60);
+    sfx('hurt'); buzz(dmg >= 30 ? [90, 40, 90] : dmg >= 10 ? 70 : 25);
+  },
+  down(d) {
+    if (d.id === S.myId) { this.respawnAt = d.ms ? now() + (+d.ms) : 0; buzz([120, 60, 200]); }
+    else if (d.by === S.myId) { this.float('처치!', '#ffd23d'); buzz([40, 30, 40]); }
   },
   freeze(ms) { this.frozenUntil = now() + ms; $('#vig').classList.add('frz'); setTimeout(() => { if (now() >= this.frozenUntil) $('#vig').classList.remove('frz'); }, ms + 20); },
 
@@ -524,6 +545,7 @@ const Game = {
       try {
         const pr = await this.model.detect(video, 6, .4);
         this.persons = pr.filter(p => p.class === 'person').map(p => ({ b: p.bbox, t: now() }));
+        for (const p of this.persons) p.who = this.identify(p.b, true);
         const w = this.cur()?.w;
         const a = w && this.aimPerson(w);
         this.aimInfo = a ? { ...a, who: this.identify(a.b) } : null;
@@ -548,8 +570,8 @@ const Game = {
     }
     return best;
   },
-  identify(b) {
-    const m = me(); const teams = MODES[S.room?.mode]?.teams;
+  identify(b, tag) {
+    const m = me(); const teams = MODES[S.room?.mode]?.teams && !tag;
     const foes = S.players.filter(p => p.id !== S.myId && p.alive && !(teams && m && p.team === m.team));
     if (!foes.length) return null;
     const [x, y, bw, bh] = b;
@@ -712,6 +734,7 @@ const Game = {
   shoot(s, t) {
     const w = s.w; s.last = t;
     if (w.mag && t >= this.buffUntil) s.ammo = Math.max(0, s.ammo - 1);
+    buzz(w.fire === 'melee' ? 35 : w.fire === 'charge' || w.dmg >= 40 ? 45 : w.fire === 'throw' ? 20 : 12);
     sfx(w.fire === 'melee' ? 'melee' : w.fire === 'throw' ? 'throw' : w.dmg >= 40 ? 'heavy' : 'shot');
     const tg = this.target(w);
     const inRange = tg && tg.dist <= w.range;
@@ -735,13 +758,13 @@ const Game = {
       return;
     }
     const who = this.identify(tg.b);
-    if (!who) { if (!quiet) this.float('누군지 식별 못 함', '#ffd23d'); return; }
+    if (!who) { if (!quiet && S.players.filter(p => p.id !== S.myId && p.alive).length > 1) this.float('누군지 식별 못 함', '#ffd23d'); return; }
     const go = () => { Net.send({ t: 'hit', target: who.id, dmg, w: w.id }); this.hitMark(dmg, quiet, who.name); };
     delay ? setTimeout(go, delay) : go();
   },
   hitMark(dmg, quiet, name) {
     this.fx.push({ k: 'hm', t: now(), life: 180 });
-    if (!quiet) { sfx('hit'); this.float(`-${Math.round(dmg)}${name ? ' ' + name : ''}`, '#ff5a47'); }
+    if (!quiet) { sfx('hit'); buzz(15); this.float(`-${Math.round(dmg)}${name ? ' ' + name : ''}`, '#ff5a47'); }
   },
   float(text, c) { this.fx.push({ k: 'txt', t: now(), life: 800, text, c, x: W / 2 + rnd(-30, 30), y: H / 2 - 50 }); },
 
@@ -751,7 +774,12 @@ const Game = {
     const dt = Math.min(60, t - this.last); this.last = t;
     this.tickWeapon(dt, t);
     if (this.kind === 'solo' && this.live) this.updDrones(dt, t);
-    if (this.kind === 'multi') { const m = me(); if (m && !m.alive && !this.dead && this.live) { this.dead = true; this.setBanner('탈락', 3000, '남은 경기를 관전하세요'); } }
+    if (this.kind === 'multi' && this.live) {
+      const m = me();
+      if (m && !m.alive && !this.dead) { this.dead = true; this.trig = false; if (!S.room?.respawn) this.setBanner('탈락', 3000, '남은 경기를 관전하세요'); }
+      if (m && m.alive && this.dead) { this.dead = false; this.respawnAt = 0; this.slots.forEach(s => { s.ammo = s.w.mag || 0; s.reloadEnd = 0; s.held = 0; s.burst = 0; }); this.frozenUntil = 0; $('#vig').classList.remove('frz'); this.setBanner('부활!', 1000); buzz([30, 40, 30]); }
+      if (this.dead && this.respawnAt) { const n = Math.max(0, Math.ceil((this.respawnAt - t) / 1000)); this.banner = '쓰러졌어요'; this.bannerSub = `${n}초 뒤 부활`; this.bannerUntil = t + 200; }
+    }
     if (this.endAt && this.kind === 'solo' && t > this.endAt) this.soloOver(false);
     this.draw(t); this.hud(t);
     this.raf = requestAnimationFrame(tt => this.frame(tt));
@@ -770,6 +798,19 @@ const Game = {
         ctx.beginPath();
         [[X, Y, 1, 1], [X + BW, Y, -1, 1], [X, Y + BH, 1, -1], [X + BW, Y + BH, -1, -1]].forEach(([a, b, sx, sy]) => { ctx.moveTo(a + sx * L, b); ctx.lineTo(a, b); ctx.lineTo(a, b + sy * L); });
         ctx.stroke();
+        const who = p.who && S.players.find(q => q.id === p.who.id);
+        if (who) {
+          const team = MODES[S.room?.mode]?.teams, mine = team && who.team === me()?.team;
+          const c = team ? (who.team === 'A' ? '#ff5a47' : '#34d1ff') : hsvCss(who.col);
+          const bw = 92, bx = X + BW / 2 - bw / 2, by = Math.max(130, Y - 14);
+          ctx.font = '700 15px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center';
+          const label = who.name + (mine ? ' (우리 팀)' : '');
+          const tw = ctx.measureText(label).width + 16;
+          ctx.fillStyle = '#000a'; ctx.fillRect(X + BW / 2 - tw / 2, by - 40, tw, 22);
+          ctx.fillStyle = '#fff'; ctx.fillText(label, X + BW / 2, by - 24);
+          ctx.fillStyle = '#000a'; ctx.fillRect(bx, by - 14, bw, 8);
+          ctx.fillStyle = c; ctx.fillRect(bx + 1, by - 13, (bw - 2) * clamp(who.hp / (S.room?.hp || MAX_HP), 0, 1), 6);
+        }
       }
     }
     const gx = W * .78, gy = H + 10;
@@ -839,14 +880,15 @@ const Game = {
     }
   },
   hud(t) {
-    const hp = this.kind === 'solo' ? this.hp : (me()?.hp ?? MAX_HP);
-    $('#hp i').style.width = clamp(hp, 0, 100) + '%'; const ht = String(Math.ceil(hp)); if ($('#hp-t').textContent !== ht) $('#hp-t').textContent = ht;
+    const hp = this.kind === 'solo' ? this.hp : (me()?.hp ?? MAX_HP), hmax = this.kind === 'solo' ? MAX_HP : (S.room?.hp || MAX_HP);
+    $('#hp i').style.width = clamp(hp / hmax * 100, 0, 100) + '%'; const ht = String(Math.ceil(hp)); if ($('#hp-t').textContent !== ht) $('#hp-t').textContent = ht;
     let info;
     if (this.kind === 'solo') info = `솔로 · ${this.wave || 1} 웨이브 · 남은 드론 ${this.drones.filter(d => !d.dead).length} · 처치 ${this.kills}${this.gyro ? '' : ' · 화면을 끌어 둘러보기'}`;
     else {
       const alive = S.players.filter(p => p.alive), left = this.endAt ? Math.max(0, Math.ceil((this.endAt - t) / 1000)) : 0;
       const tm = this.endAt ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '';
-      info = `${MODES[S.room?.mode]?.name || ''} · 생존 ${alive.length}/${S.players.length}${tm}`;
+      const m = me();
+      info = S.room?.respawn ? `${MODES[S.room?.mode]?.name || ''} · 내 처치 ${m?.kills | 0} · 쓰러짐 ${m?.deaths | 0}${tm}` : `${MODES[S.room?.mode]?.name || ''} · 생존 ${alive.length}/${S.players.length}${tm}`;
     }
     if ($('#info').textContent !== info) $('#info').textContent = info;
     this.slots.forEach((s, i) => {
