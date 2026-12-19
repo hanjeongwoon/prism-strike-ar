@@ -298,27 +298,32 @@ function buildDrone(d) {
 
 // ---------- 이펙트 ----------
 const fx = [];
+// AR(카메라 합성)에서는 더하기 혼합과 빛 번짐이 없어 총알이 안 보여요: 보통 혼합 + 밝은 색으로 그려요
+const fxBlend = () => xrOn ? THREE.NormalBlending : THREE.AdditiveBlending;
+const fxCol = (c, k) => xrOn ? new THREE.Color(c).lerp(new THREE.Color('#fff'), .25) : new THREE.Color(c).multiplyScalar(k);
+const fxW = w => xrOn ? w * 1.8 : w;
 const sparkTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(.3, '#fffa'); gr.addColorStop(1, '#fff0'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
 function burst(pos, color, n = 40, speed = 6, size = .25, life = 700) {
   const geo = new THREE.BufferGeometry(), p = new Float32Array(n * 3), v = [];
   for (let i = 0; i < n; i++) { p.set([pos.x, pos.y, pos.z], i * 3); const d = new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(.3, 1) * speed); v.push(d); }
   geo.setAttribute('position', new THREE.BufferAttribute(p, 3));
-  const mat = new THREE.PointsMaterial({ color: new THREE.Color(color).multiplyScalar(3), size, map: sparkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+  const mat = new THREE.PointsMaterial({ color: fxCol(color, 3), size, map: sparkTex, transparent: true, depthWrite: false, blending: fxBlend(), sizeAttenuation: true });
   const pts = new THREE.Points(geo, mat); scene.add(pts);
   fx.push({ o: pts, t: performance.now(), life, upd(k, dt) { const a = geo.attributes.position; for (let i = 0; i < n; i++) { v[i].y -= 4 * dt; a.array[i * 3] += v[i].x * dt; a.array[i * 3 + 1] += v[i].y * dt; a.array[i * 3 + 2] += v[i].z * dt; v[i].multiplyScalar(.97); } a.needsUpdate = true; mat.opacity = 1 - k; } });
 }
 function flash(pos, color, r = 1, life = 350) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: fxCol(color, 4), transparent: true, depthWrite: false, blending: fxBlend() }));
   m.position.copy(pos); scene.add(m);
   fx.push({ o: m, t: performance.now(), life, upd(k) { m.scale.setScalar(r * (.3 + k * 1.4)); m.material.opacity = 1 - k; } });
 }
 const beamGeo = cyl(1, 1, 1, 8); beamGeo.translate(0, .5, 0); beamGeo.rotateX(Math.PI / 2); // lookAt은 +Z가 목표를 향해요
 // 날아가는 총알: 빛나는 꼬리 + 밝은 머리
-const headMat = c => new THREE.SpriteMaterial({ map: sparkTex, color: new THREE.Color(c).multiplyScalar(5), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+const headMat = c => new THREE.SpriteMaterial({ map: sparkTex, color: fxCol(c, 5), transparent: true, depthWrite: false, blending: fxBlend() });
 function tracer(from, to, color, width, speed = 70, parent = scene) {
-  const dist = from.distanceTo(to), life = Math.min(320, Math.max(90, dist / speed * 1000)), len = Math.min(2.5, dist * .3);
+  width = fxW(width);
+  const dist = from.distanceTo(to), life = xrOn ? Math.min(450, Math.max(200, dist / speed * 1000)) : Math.min(320, Math.max(90, dist / speed * 1000)), len = Math.min(2.5, dist * .3);
   const dir = to.clone().sub(from).normalize();
-  const tail = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const tail = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: fxCol(color, 4), transparent: true, depthWrite: false, blending: fxBlend() }));
   const head = new THREE.Sprite(headMat(color)); head.scale.setScalar(width * 9);
   const g = new THREE.Group(); g.add(tail); g.add(head); parent.add(g);
   const p = new THREE.Vector3(), q = new THREE.Vector3(), qd = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
@@ -330,7 +335,8 @@ function tracer(from, to, color, width, speed = 70, parent = scene) {
   } });
 }
 function bolt(from, to, color, width = .012, life = 120, parent = scene) {
-  const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  width = fxW(width); if (xrOn) life *= 1.5;
+  const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color: fxCol(color, 4), transparent: true, depthWrite: false, blending: fxBlend() }));
   parent.add(m); m.position.copy(from); m.lookAt(parent === scene ? to : to.clone().applyMatrix4(parent.matrixWorld)); m.scale.set(width, width, from.distanceTo(to));
   fx.push({ o: m, t: performance.now(), life, upd(k) { m.material.opacity = 1 - k; m.scale.x = m.scale.y = width * (1 - k * .7); } });
 }
@@ -482,10 +488,10 @@ const View3D = {
     }
     // 지속 광선
     if (beamOn && held) {
-      if (!beamMesh) { beamMesh = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); scene.add(beamMesh); }
+      if (!beamMesh) { beamMesh = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: fxBlend() })); scene.add(beamMesh); }
       const w = beamColor, from = muzzleWorld(new THREE.Vector3()), to = aimPoint(w.range, new THREE.Vector3());
       to.add(tmpV.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(w.id === 'tesla' ? .25 : .05));
-      beamMesh.material.color.set(w.color).multiplyScalar(3); beamMesh.material.opacity = rnd(.6, 1);
+      beamMesh.material.blending = fxBlend(); beamMesh.material.color.copy(fxCol(w.color, 3)); beamMesh.material.opacity = rnd(.6, 1);
       beamMesh.position.copy(from); beamMesh.lookAt(to); const wd = w.id === 'flame' ? .09 : w.id === 'tesla' ? .015 : .03; beamMesh.scale.set(wd * rnd(.7, 1.3), wd * rnd(.7, 1.3), from.distanceTo(to));
       beamMesh.visible = true;
       if (Math.random() < .3) burst(to, w.color, 4, 1.5, .1, 300);
