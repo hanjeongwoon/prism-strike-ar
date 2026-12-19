@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>프리즘 스트라이크 AR</title>
+<meta name="claude:search" content="휴대폰 카메라로 친구들과 실제 공간에서 싸우는 AR 레이저 대전 웹 게임입니다. 방을 만들고 코드로 참가해 개인전, 팀전, 무기전을 하거나 혼자 드론과 싸우는 솔로 모드를 할 수 있어요. 돌격소총, 광선검, 표창 등 26가지 무기 중 두 개를 골라 싸웁니다. 레이저 태그, AR 슈팅 게임과 비슷해요.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+
+<section id="s-home" class="scr on">
+  <div class="hero">
+    <svg viewBox="0 0 320 220" class="art" aria-hidden="true">
+      <defs>
+        <linearGradient id="g1" x1="0" x2="1"><stop offset="0" stop-color="#ff5a47" stop-opacity="0"/><stop offset="1" stop-color="#ff5a47"/></linearGradient>
+        <linearGradient id="g2" x1="1" x2="0"><stop offset="0" stop-color="#34d1ff" stop-opacity="0"/><stop offset="1" stop-color="#34d1ff"/></linearGradient>
+      </defs>
+      <g stroke="#2a3a3e" stroke-width="1">
+        <path d="M0 160 L320 160 M0 180 L320 180 M0 200 L320 200 M160 160 L60 220 M160 160 L260 220 M160 160 L160 220 M160 160 L0 200 M160 160 L320 200" />
+      </g>
+      <rect x="-40" y="104" width="190" height="7" rx="3.5" fill="url(#g1)" transform="rotate(-14 150 107)"/>
+      <rect x="170" y="104" width="190" height="7" rx="3.5" fill="url(#g2)" transform="rotate(14 170 107)"/>
+      <circle cx="160" cy="88" r="26" fill="none" stroke="#eef3f1" stroke-width="3"/>
+      <path d="M160 52v18M160 106v18M124 88h18M178 88h18" stroke="#eef3f1" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="160" cy="88" r="4" fill="#ff5a47"/>
+      <g fill="#ffd23d"><circle cx="150" cy="96" r="2"/><circle cx="172" cy="78" r="1.5"/><circle cx="168" cy="100" r="1.2"/></g>
+      <g transform="translate(36 20)" fill="none" stroke="#c8d0d4" stroke-width="2"><path d="M0-10 L3-3 L10 0 L3 3 L0 10 L-3 3 L-10 0 L-3-3Z"/></g>
+      <g transform="translate(286 40) rotate(30)"><rect x="-2" y="-34" width="4" height="56" rx="2" fill="#4fa3ff"/><rect x="-4" y="20" width="8" height="16" rx="2" fill="#c8d0d4"/></g>
+    </svg>
+    <h1>프리즘 스트라이크</h1>
+    <p class="sub">휴대폰 카메라로 친구를 겨누는 AR 레이저 대전</p>
+  </div>
+  <div class="panel">
+    <label class="fld">닉네임<input id="nick" maxlength="10" autocomplete="off" placeholder="최대 10자"></label>
+    <div class="btns">
+      <button id="b-create" class="pri">방 만들기</button>
+      <button id="b-join">코드로 참가</button>
+      <button id="b-solo">솔로 모드</button>
+      <button id="b-armory" class="ghost">무기 도감</button>
+    </div>
+  </div>
+</section>
+
+<section id="s-create" class="scr">
+  <header class="bar"><button class="back" data-go="s-home" aria-label="뒤로">‹</button><h2>방 만들기</h2></header>
+  <div class="panel">
+    <div id="modes" class="modes"></div>
+    <label class="fld">최대 인원
+      <select id="max"></select>
+    </label>
+    <button id="b-make" class="pri wide">방 만들기</button>
+  </div>
+</section>
+
+<section id="s-join" class="scr">
+  <header class="bar"><button class="back" data-go="s-home" aria-label="뒤로">‹</button><h2>코드로 참가</h2></header>
+  <div class="panel">
+    <label class="fld">방 코드<input id="code-in" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="예: K7QXP" class="code"></label>
+    <button id="b-enter" class="pri wide">참가하기</button>
+  </div>
+</section>
+
+<section id="s-lobby" class="scr">
+  <header class="bar"><button class="back" id="b-leave" aria-label="나가기">‹</button><h2 id="lobby-mode">대기실</h2></header>
+  <div class="panel">
+    <div class="codebox">
+      <span>방 코드</span>
+      <strong id="room-code">-----</strong>
+      <button id="b-copy" class="ghost sm">복사</button>
+    </div>
+    <div id="team-pick" class="teams hide">
+      <button data-team="A" class="tA">코랄 팀</button>
+      <button data-team="B" class="tB">스카이 팀</button>
+    </div>
+    <h3>참가자 <span id="pcount"></span></h3>
+    <ul id="plist" class="plist"></ul>
+    <h3>내 옷 색 등록</h3>
+    <p class="hint">상대 화면에서 나를 구별할 때 쓰여요. 오늘 입은 상의 색을 고르거나 카메라로 찍어 등록하세요. 참가자끼리 색이 겹치지 않을수록 정확해요.</p>
+    <div id="swatches" class="sw"></div>
+    <button id="b-shirt" class="wide">셀카 카메라로 옷 색 찍기</button>
+    <button id="b-start" class="pri wide hide">경기 시작</button>
+    <p id="wait" class="hint center">방장이 경기를 시작하기를 기다리는 중…</p>
+  </div>
+</section>
+
+<section id="s-loadout" class="scr">
+  <header class="bar"><button class="back hide" id="b-lo-back" data-go="s-home" aria-label="뒤로">‹</button><h2>무기 선택</h2><span id="lo-timer" class="timer"></span></header>
+  <div class="panel">
+    <div class="slots"><div id="slot0" class="slot">1번 무기</div><div id="slot1" class="slot">2번 무기</div></div>
+    <div id="chips" class="chips"></div>
+    <div id="lo-grid" class="grid"></div>
+  </div>
+  <div class="dock"><button id="b-ready" class="pri wide" disabled>무기 2개를 골라 주세요</button></div>
+</section>
+
+<section id="s-game" class="scr">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="fx"></canvas>
+  <div id="vig"></div>
+  <div class="hud-top">
+    <div class="hpwrap"><div id="hp" class="hp"><i></i></div><span id="hp-t">100</span></div>
+    <div id="info" class="info"></div>
+  </div>
+  <ul id="feed" class="feed"></ul>
+  <div id="xh" class="xh"><i></i><b id="xh-name"></b></div>
+  <div id="charge" class="charge"><i></i></div>
+  <div id="banner" class="banner"></div>
+  <div class="hud-l">
+    <button id="ws0" class="wslot on"><b></b><span></span></button>
+    <button id="ws1" class="wslot"><b></b><span></span></button>
+    <div class="row">
+      <button id="b-reload" class="sbtn">재장전</button>
+      <button id="b-device" class="sbtn dev">쿨다운<br><span id="dev-n">2</span></button>
+    </div>
+  </div>
+  <button id="b-fire" class="fire" aria-label="발사">발사</button>
+  <button id="b-quit" class="quit" aria-label="나가기">✕</button>
+  <div id="loading" class="loading hide"><div><p id="load-t">불러오는 중…</p><div class="pbar"><i id="load-p"></i></div></div></div>
+</section>
+
+<section id="s-end" class="scr">
+  <div class="panel endp">
+    <h2 id="end-title">경기 종료</h2>
+    <p id="end-sub" class="sub"></p>
+    <ol id="end-list" class="plist"></ol>
+    <button id="b-again" class="pri wide">다시 하기</button>
+    <button id="b-home" class="wide">처음으로</button>
+  </div>
+</section>
+
+<section id="s-armory" class="scr">
+  <header class="bar"><button class="back" data-go="s-home" aria-label="뒤로">‹</button><h2>무기 도감</h2></header>
+  <div class="panel">
+    <div id="chips2" class="chips"></div>
+    <div id="ar-grid" class="grid"></div>
+  </div>
+</section>
+
+<div id="modal" class="modal hide"><div class="mbox" id="mbox"></div></div>
+<div id="toast" class="toast"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="js/weapons.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

@@ -1,0 +1,903 @@
+{
+// ---------- 기본 도구 ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const now = () => performance.now();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const wrap = a => ((a + 540) % 360) - 180;
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('przm.' + k)) ?? d } catch { return d } }, set(k, v) { try { localStorage.setItem('przm.' + k, JSON.stringify(v)) } catch { } } };
+
+const MODES = {
+  ffa: { name: '개인전', desc: '최대 8명. 모두가 적, 마지막까지 살아남은 사람이 승리해요.', device: true, teams: false },
+  team: { name: '팀전', desc: '코랄 팀과 스카이 팀으로 나눠 싸워요. 상대 팀을 전멸시키면 승리.', device: true, teams: true },
+  pure: { name: '무기전', desc: '쿨다운 장치 없이 오직 무기만으로 싸우는 개인전.', device: false, teams: false },
+  solo: { name: '솔로 모드', desc: '혼자서 주변을 날아다니는 드론과 보스를 상대해요.', device: true, teams: false },
+};
+const DEVICE_USES = 2, DEVICE_MS = 5000, MATCH_MS = 5 * 60000, LOADOUT_MS = 25000, MAX_HP = 100;
+
+function rgb2hsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (h * 60 + 360) % 360, s: mx ? d / mx : 0, v: mx };
+}
+const hex2hsv = hx => rgb2hsv(parseInt(hx.slice(1, 3), 16), parseInt(hx.slice(3, 5), 16), parseInt(hx.slice(5, 7), 16));
+const COLORS = [
+  ['빨강', '#d8262c'], ['주황', '#ef7a1e'], ['노랑', '#f2cf1d'], ['초록', '#2f9e44'], ['하늘', '#3bb3e8'], ['파랑', '#2349c4'],
+  ['보라', '#7b3fc4'], ['분홍', '#ec6fa8'], ['갈색', '#7a4a2a'], ['검정', '#1b1b1b'], ['회색', '#8a8f92'], ['흰색', '#f2f2f2'],
+].map(([n, hex]) => ({ n, hex, ...hex2hsv(hex) }));
+
+function colorDist(a, b) {
+  const ca = a.s > .25 && a.v > .22, cb = b.s > .25 && b.v > .22;
+  if (ca && cb) { let dh = Math.abs(a.h - b.h); dh = Math.min(dh, 360 - dh) / 180; return dh * 1.6 + Math.abs(a.v - b.v) * .25; }
+  if (!ca && !cb) return Math.abs(a.v - b.v) * 1.3;
+  return .9 + Math.abs(a.v - b.v) * .2;
+}
+const hsvCss = c => `hsl(${c.h | 0} ${Math.round(c.s * 70)}% ${Math.round(c.v * (1 - c.s / 2) * 100)}%)`;
+
+function toast(t, ms = 2600) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
+function show(id) { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); }
+function modal(html) { $('#mbox').innerHTML = html; $('#modal').classList.remove('hide'); }
+function closeModal() { $('#modal').classList.add('hide'); $('#mbox').innerHTML = ''; }
+function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load ' + src)); document.head.append(s); }); }
+
+// ---------- 소리 (WebAudio로 합성) ----------
+let AC = null;
+function audio() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch { } } if (AC?.state === 'suspended') AC.resume(); return AC; }
+function sfx(kind) {
+  const ac = AC; if (!ac) return;
+  const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+  o.connect(g); g.connect(ac.destination);
+  const P = {
+    shot: ['square', 900, 180, .09, .12], heavy: ['sawtooth', 500, 90, .14, .16], melee: ['triangle', 220, 600, .16, .14],
+    throw: ['sine', 1400, 500, .12, .1], beam: ['sawtooth', 300, 320, .1, .05], hit: ['square', 1400, 1800, .06, .1],
+    hurt: ['sawtooth', 160, 60, .25, .2], empty: ['square', 120, 120, .05, .06], device: ['sine', 400, 1600, .4, .15], boom: ['sawtooth', 120, 30, .5, .25],
+  }[kind] || ['square', 600, 200, .1, .1];
+  o.type = P[0]; o.frequency.setValueAtTime(P[1], t); o.frequency.exponentialRampToValueAtTime(Math.max(20, P[2]), t + P[3]);
+  g.gain.setValueAtTime(P[4], t); g.gain.exponentialRampToValueAtTime(.001, t + P[3]);
+  o.start(t); o.stop(t + P[3] + .02);
+}
+const buzz = ms => { try { navigator.vibrate?.(ms) } catch { } };
+
+// ---------- 상태 ----------
+const S = {
+  name: store.get('nick', ''), col: store.get('col', COLORS[0]), team: 'A',
+  myId: null, room: null, players: [], phase: 'home', picks: [], solo: false, endInfo: null,
+};
+
+// ---------- 홈 ----------
+const nick = $('#nick');
+nick.value = S.name;
+nick.addEventListener('input', () => { S.name = nick.value.trim(); store.set('nick', S.name); });
+function needName() { if (!S.name) { S.name = '플레이어' + Math.floor(rnd(10, 99)); nick.value = S.name; store.set('nick', S.name); } }
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) show(g.dataset.go); });
+$('#b-create').onclick = () => { audio(); needName(); show('s-create'); };
+$('#b-join').onclick = () => { audio(); needName(); show('s-join'); setTimeout(() => $('#code-in').focus(), 50); };
+$('#b-solo').onclick = () => { audio(); needName(); S.solo = true; S.room = { mode: 'solo' }; openLoadout(0); };
+$('#b-armory').onclick = () => { renderGrid('#ar-grid', '#chips2', false); show('s-armory'); };
+
+// ---------- 방 만들기 ----------
+let pickMode = 'ffa';
+function renderModes() {
+  $('#modes').innerHTML = ['ffa', 'team', 'pure'].map(m => `<button class="mode ${m === pickMode ? 'on' : ''}" data-m="${m}"><b>${MODES[m].name}</b><span>${MODES[m].desc}</span></button>`).join('');
+}
+renderModes();
+$('#modes').onclick = e => { const b = e.target.closest('[data-m]'); if (b) { pickMode = b.dataset.m; renderModes(); } };
+$('#max').innerHTML = [2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}" ${n === 8 ? 'selected' : ''}>${n}명</option>`).join('');
+$('#b-make').onclick = async () => {
+  const b = $('#b-make'); b.disabled = true; b.textContent = '방 만드는 중…';
+  try { await Net.host(pickMode, +$('#max').value); }
+  catch (e) { toast(netErr(e)); }
+  b.disabled = false; b.textContent = '방 만들기';
+};
+$('#code-in').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+$('#b-enter').onclick = async () => {
+  const code = $('#code-in').value; if (code.length !== 5) return toast('5자리 방 코드를 입력해 주세요');
+  const b = $('#b-enter'); b.disabled = true; b.textContent = '접속 중…';
+  try { await Net.join(code); } catch (e) { toast(netErr(e)); }
+  b.disabled = false; b.textContent = '참가하기';
+};
+function netErr(e) {
+  const t = e?.type || e?.message || '';
+  if (/peer-unavailable/.test(t)) return '그 코드의 방을 찾을 수 없어요';
+  if (/network|server-error|socket|browser-incompatible/.test(t) || !window.Peer) return '서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요';
+  if (/full/.test(t)) return '방이 가득 찼어요';
+  if (/started/.test(t)) return '이미 경기가 시작된 방이에요';
+  return '연결 오류: ' + t;
+}
+
+// ---------- 네트워크 (PeerJS: 방장 = 서버 역할) ----------
+const PREFIX = 'przmstrike-v1-';
+const CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const Net = {
+  peer: null, isHost: false, conn: null, conns: new Map(),
+  host(mode, max) {
+    return new Promise((res, rej) => {
+      if (!window.Peer) return rej(new Error('network'));
+      this.reset();
+      const tryOpen = (n) => {
+        const code = Array.from({ length: 5 }, () => CODE_CH[Math.floor(Math.random() * CODE_CH.length)]).join('');
+        const p = new Peer(PREFIX + code, { debug: 0 });
+        let opened = false;
+        p.on('open', id => {
+          opened = true; this.peer = p; this.isHost = true; S.myId = id;
+          Host.init(code, mode, max);
+          Host.handle(id, { t: 'hello', name: S.name, col: S.col });
+          res(code);
+        });
+        p.on('connection', c => Host.accept(c));
+        p.on('error', e => {
+          if (!opened && e.type === 'unavailable-id' && n < 4) { p.destroy(); tryOpen(n + 1); }
+          else if (!opened) { p.destroy(); rej(e); }
+          else if (e.type !== 'peer-unavailable') toast('네트워크 오류: ' + e.type);
+        });
+        p.on('disconnected', () => { try { p.reconnect(); } catch { } });
+      };
+      tryOpen(0);
+    });
+  },
+  join(code) {
+    return new Promise((res, rej) => {
+      if (!window.Peer) return rej(new Error('network'));
+      this.reset();
+      const p = new Peer({ debug: 0 });
+      let done = false;
+      const fail = e => { if (!done) { done = true; p.destroy(); rej(e); } };
+      const to = setTimeout(() => fail({ type: 'peer-unavailable' }), 12000);
+      p.on('open', id => {
+        this.peer = p; S.myId = id;
+        const c = p.connect(PREFIX + code, { reliable: true });
+        this.conn = c;
+        c.on('open', () => { c.send({ t: 'hello', name: S.name, col: S.col }); });
+        c.on('data', d => { if (!done && d.t === 'welcome') { done = true; clearTimeout(to); res(); } if (d.t === 'reject') { clearTimeout(to); fail({ type: d.why }); return; } Client.handle(d); });
+        c.on('close', () => { if (done && this.conn === c) { toast('방과의 연결이 끊어졌어요'); leaveAll(); } });
+      });
+      p.on('error', e => { clearTimeout(to); if (!done) fail(e); else if (e.type !== 'peer-unavailable') toast('네트워크 오류: ' + e.type); });
+    });
+  },
+  send(msg) { if (this.isHost) Host.handle(S.myId, msg); else if (this.conn?.open) this.conn.send(msg); },
+  reset() { try { this.peer?.destroy(); } catch { } this.peer = null; this.isHost = false; this.conn = null; this.conns.clear(); Host.stop(); },
+};
+
+// 방장 쪽 로직: 체력, 승패를 모두 여기서 판정
+const Host = {
+  room: null, P: new Map(), timers: [], dot: null,
+  init(code, mode, max) { this.room = { code, mode, max, phase: 'lobby' }; this.P.clear(); },
+  stop() { this.timers.forEach(clearTimeout); this.timers = []; clearInterval(this.dot); this.dot = null; this.room = null; this.P.clear(); },
+  accept(c) {
+    c.on('data', d => this.handle(c.peer, d, c));
+    c.on('close', () => { Net.conns.delete(c.peer); const p = this.P.get(c.peer); if (p) { this.P.delete(c.peer); this.feed(`${p.name} 님이 나갔어요`); this.state(); this.checkWin(); this.checkReady(); } });
+  },
+  bc(msg) { for (const c of Net.conns.values()) { if (c.open) try { c.send(msg) } catch { } } Client.handle(msg); },
+  list() { return [...this.P.values()].map(({ id, name, col, team, hp, alive, ready, kills }) => ({ id, name, col, team, hp, alive, ready, kills })); },
+  state() { if (this.room) this.bc({ t: 'state', room: this.room, players: this.list() }); },
+  feed(text) { this.bc({ t: 'feed', text }); },
+  phase(phase, ms, extra = {}) { this.room.phase = phase; this.state(); this.bc({ t: 'phase', phase, ms, ...extra }); },
+  later(fn, ms) { this.timers.push(setTimeout(fn, ms)); },
+  cleanName(n) { return String(n || '플레이어').replace(/[\u0000-\u001f]/g, '').slice(0, 10) || '플레이어'; },
+  cleanCol(c) { return c && isFinite(c.h) && isFinite(c.s) && isFinite(c.v) ? { h: +c.h, s: clamp(+c.s, 0, 1), v: clamp(+c.v, 0, 1), n: String(c.n || '').slice(0, 6) } : COLORS[0]; },
+  handle(from, d, c) {
+    const R = this.room; if (!R || !d || typeof d !== 'object') return;
+    const p = this.P.get(from);
+    if (d.t === 'hello') {
+      if (p) return;
+      if (R.phase !== 'lobby') { c?.send({ t: 'reject', why: 'started' }); setTimeout(() => c?.close(), 300); return; }
+      if (this.P.size >= R.max) { c?.send({ t: 'reject', why: 'full' }); setTimeout(() => c?.close(), 300); return; }
+      if (c) Net.conns.set(from, c);
+      const ta = [...this.P.values()].filter(x => x.team === 'A').length;
+      this.P.set(from, { id: from, name: this.cleanName(d.name), col: this.cleanCol(d.col), team: ta <= this.P.size - ta ? 'A' : 'B', hp: MAX_HP, alive: true, ready: false, kills: 0, loadout: null });
+      if (c) c.send({ t: 'welcome', id: from });
+      else Client.handle({ t: 'welcome', id: from });
+      this.feed(`${this.cleanName(d.name)} 님이 들어왔어요`);
+      this.state(); return;
+    }
+    if (!p) return;
+    if (d.t === 'profile') { p.name = this.cleanName(d.name); p.col = this.cleanCol(d.col); this.state(); }
+    else if (d.t === 'team' && R.phase === 'lobby' && (d.team === 'A' || d.team === 'B')) { p.team = d.team; this.state(); }
+    else if (d.t === 'loadout' && R.phase === 'loadout') { p.loadout = (d.w || []).filter(id => WMAP[id]).slice(0, 2); p.ready = true; this.state(); this.checkReady(); }
+    else if (d.t === 'hit') this.hit(p, d);
+    else if (d.t === 'start' && from === S.myId) this.start();
+    else if (d.t === 'again' && from === S.myId) this.toLobby();
+  },
+  start() {
+    const R = this.room, ps = [...this.P.values()];
+    if (ps.length < 2) return toast('2명 이상 모여야 시작할 수 있어요');
+    if (MODES[R.mode].teams && new Set(ps.map(p => p.team)).size < 2) return toast('두 팀 모두 한 명 이상 있어야 해요');
+    ps.forEach(p => { p.ready = false; p.loadout = null; });
+    this.phase('loadout', LOADOUT_MS);
+    this.later(() => this.countdown(), LOADOUT_MS + 500);
+  },
+  checkReady() { if (this.room?.phase === 'loadout' && this.P.size && [...this.P.values()].every(p => p.ready)) { this.timers.forEach(clearTimeout); this.timers = []; this.countdown(); } },
+  countdown() {
+    if (this.room.phase !== 'loadout') return;
+    this.P.forEach(p => { p.hp = MAX_HP; p.alive = true; p.kills = 0; p.burnUntil = 0; });
+    this.phase('countdown', 3500);
+    this.later(() => {
+      this.phase('play', MATCH_MS);
+      this.later(() => this.timeUp(), MATCH_MS);
+      clearInterval(this.dot);
+      this.dot = setInterval(() => this.burnTick(), 500);
+    }, 3500);
+  },
+  hit(a, d) {
+    const R = this.room; if (R.phase !== 'play') return;
+    const b = this.P.get(d.target);
+    if (!b || !a.alive || !b.alive || a === b) return;
+    if (MODES[R.mode].teams && a.team === b.team) return;
+    const w = WMAP[d.w];
+    const dmg = clamp(+d.dmg || 0, 0, 80);
+    if (w?.status === 'burn') { b.burnUntil = Date.now() + 3000; b.burnBy = a.id; }
+    if (w?.status === 'freeze') this.bc({ t: 'status', id: b.id, kind: 'freeze', ms: 3000 });
+    this.damage(b, dmg, a, w?.name || '');
+  },
+  damage(b, dmg, a, wname) {
+    if (!b.alive) return;
+    b.hp = Math.max(0, Math.round((b.hp - dmg) * 10) / 10);
+    this.bc({ t: 'hurt', id: b.id, by: a?.name || '', dmg });
+    if (b.hp <= 0) { b.alive = false; if (a) a.kills++; this.feed(`${a?.name || '?'} ▸ ${b.name}${wname ? ' · ' + wname : ''}`); }
+    this.state(); this.checkWin();
+  },
+  burnTick() {
+    const t = Date.now();
+    this.P.forEach(b => { if (b.alive && b.burnUntil > t) this.damage(b, 3, this.P.get(b.burnBy), '화상'); });
+  },
+  checkWin() {
+    const R = this.room; if (!R || R.phase !== 'play') return;
+    const alive = [...this.P.values()].filter(p => p.alive);
+    if (MODES[R.mode].teams) {
+      const ts = new Set(alive.map(p => p.team));
+      if (ts.size <= 1) this.end(ts.size ? (alive[0].team === 'A' ? '코랄 팀 승리!' : '스카이 팀 승리!') : '무승부');
+    } else if (alive.length <= 1) this.end(alive.length ? `${alive[0].name} 승리!` : '무승부');
+  },
+  timeUp() {
+    const R = this.room; if (!R || R.phase !== 'play') return;
+    const alive = [...this.P.values()].filter(p => p.alive);
+    if (MODES[R.mode].teams) {
+      const sum = t => alive.filter(p => p.team === t).reduce((s, p) => s + p.hp, 0);
+      const a = sum('A'), b = sum('B');
+      this.end(a === b ? '시간 종료 · 무승부' : `시간 종료 · ${a > b ? '코랄' : '스카이'} 팀 승리!`);
+    } else {
+      alive.sort((x, y) => y.hp - x.hp);
+      this.end(alive.length > 1 && alive[0].hp === alive[1].hp ? '시간 종료 · 무승부' : `시간 종료 · ${alive[0]?.name || ''} 승리!`);
+    }
+  },
+  end(title) {
+    this.timers.forEach(clearTimeout); this.timers = []; clearInterval(this.dot);
+    const rank = this.list().sort((a, b) => (b.alive - a.alive) || (b.hp - a.hp) || (b.kills - a.kills));
+    this.phase('end', 0, { title, rank });
+  },
+  toLobby() { this.timers.forEach(clearTimeout); this.timers = []; this.P.forEach(p => { p.ready = false; p.hp = MAX_HP; p.alive = true; }); this.phase('lobby', 0); },
+};
+
+// 모든 참가자(방장 포함) 쪽 메시지 처리
+const Client = {
+  handle(d) {
+    if (d.t === 'welcome') { S.myId = d.id; S.solo = false; S.phase = 'lobby'; renderLobby(); show('s-lobby'); }
+    else if (d.t === 'state') {
+      S.room = d.room; S.players = Array.isArray(d.players) ? d.players : [];
+      if (S.phase === 'lobby') renderLobby();
+      if (S.phase === 'loadout') renderLoadoutTimer();
+    }
+    else if (d.t === 'phase') onPhase(d);
+    else if (d.t === 'feed') Game.feed(String(d.text || ''));
+    else if (d.t === 'hurt' && d.id === S.myId) Game.hurt(+d.dmg || 0, String(d.by || ''));
+    else if (d.t === 'status' && d.id === S.myId && d.kind === 'freeze') Game.freeze(+d.ms || 3000);
+  },
+};
+const me = () => S.players.find(p => p.id === S.myId);
+
+function onPhase(d) {
+  S.phase = d.phase;
+  if (d.phase === 'lobby') { Game.stop(); renderLobby(); show('s-lobby'); }
+  else if (d.phase === 'loadout') openLoadout(d.ms);
+  else if (d.phase === 'countdown') { if (!S.sentLoadout) sendLoadout(); Game.start('multi', d.ms); }
+  else if (d.phase === 'play') Game.go(d.ms);
+  else if (d.phase === 'end') { Game.stop(); showEnd(String(d.title || '경기 종료'), Array.isArray(d.rank) ? d.rank : []); }
+}
+
+function leaveAll() { Game.stop(); Net.reset(); S.phase = 'home'; S.room = null; S.players = []; S.solo = false; show('s-home'); }
+
+// ---------- 대기실 ----------
+function renderLobby() {
+  const R = S.room; if (!R) return;
+  $('#room-code').textContent = R.code || '-----';
+  $('#lobby-mode').textContent = MODES[R.mode]?.name + ' 대기실';
+  $('#pcount').textContent = `${S.players.length} / ${R.max}`;
+  const teams = MODES[R.mode]?.teams;
+  $('#team-pick').classList.toggle('hide', !teams);
+  const m = me();
+  if (m) document.querySelectorAll('#team-pick button').forEach(b => b.classList.toggle('on', b.dataset.team === m.team));
+  $('#plist').innerHTML = S.players.map((p, i) => `<li><span class="dot" style="background:${hsvCss(p.col)}"></span><span class="nm">${esc(p.name)}${p.id === S.myId ? ' (나)' : ''}</span>${teams ? `<span class="tag ${p.team}">${p.team === 'A' ? '코랄' : '스카이'}</span>` : ''}${i === 0 ? '<span class="tag">방장</span>' : ''}</li>`).join('');
+  $('#b-start').classList.toggle('hide', !Net.isHost);
+  $('#wait').classList.toggle('hide', Net.isHost);
+  renderSwatches();
+}
+function renderSwatches() {
+  $('#swatches').innerHTML = COLORS.map((c, i) => `<button data-i="${i}" style="background:${c.hex}" class="${S.col.n === c.n ? 'on' : ''}" aria-label="${c.n}" title="${c.n}"></button>`).join('');
+}
+$('#swatches').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; setCol(COLORS[+b.dataset.i]); };
+function setCol(c) { S.col = { h: c.h, s: c.s, v: c.v, n: c.n }; store.set('col', S.col); renderSwatches(); Net.send({ t: 'profile', name: S.name, col: S.col }); }
+$('#team-pick').onclick = e => { const b = e.target.closest('[data-team]'); if (b) Net.send({ t: 'team', team: b.dataset.team }); };
+$('#b-start').onclick = () => Net.send({ t: 'start' });
+$('#b-leave').onclick = () => leaveAll();
+$('#b-copy').onclick = async () => { try { await navigator.clipboard.writeText(S.room.code); toast('방 코드를 복사했어요'); } catch { toast('복사하지 못했어요. 코드를 직접 알려 주세요'); } };
+
+// 셀카 카메라로 옷 색 찍기
+$('#b-shirt').onclick = async () => {
+  modal(`<h3 style="margin-top:0">옷 색 찍기</h3><p class="hint">노란 네모 안에 상의가 꽉 차게 맞춘 뒤 찍어 주세요.</p><div class="vw"><video id="sv" playsinline muted autoplay></video><div class="tgt"></div></div><button id="b-snap" class="pri wide">이 색으로 등록</button><button id="b-mx" class="wide">닫기</button>`);
+  let st = null;
+  const stop = () => { st?.getTracks().forEach(t => t.stop()); closeModal(); };
+  $('#b-mx').onclick = stop;
+  try {
+    st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    $('#sv').srcObject = st;
+  } catch { $('#b-snap').disabled = true; $('#b-snap').textContent = '카메라를 쓸 수 없어요'; return; }
+  $('#b-snap').onclick = () => {
+    const v = $('#sv'); if (!v.videoWidth) return;
+    // 화면은 좌우 반전이지만 영역이 가운데라 같은 자리
+    const c = sampleRegion(v, v.videoWidth * .35, v.videoHeight * .55, v.videoWidth * .3, v.videoHeight * .25);
+    const near = COLORS.reduce((b, x) => colorDist(c, x) < colorDist(c, b) ? x : b, COLORS[0]);
+    setCol({ ...c, n: '찍은 색' });
+    toast(`등록했어요 (${near.n} 계열)`);
+    stop();
+  };
+};
+const smp = document.createElement('canvas'); smp.width = smp.height = 12;
+const sctx = smp.getContext('2d', { willReadFrequently: true });
+function sampleRegion(v, x, y, w, h) {
+  sctx.drawImage(v, x, y, w, h, 0, 0, 12, 12);
+  const d = sctx.getImageData(0, 0, 12, 12).data;
+  // 밝기 중간값 근처 픽셀만 평균 (그림자/반사 제외)
+  const px = [];
+  for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i + 1], d[i + 2], d[i] + d[i + 1] + d[i + 2]]);
+  px.sort((a, b) => a[3] - b[3]);
+  const mid = px.slice(px.length * .2 | 0, px.length * .8 | 0);
+  const avg = [0, 1, 2].map(k => mid.reduce((s, p) => s + p[k], 0) / mid.length);
+  return rgb2hsv(...avg);
+}
+
+// ---------- 무기 선택 ----------
+let loEnd = 0, loTimer = null, gridCat = '전체';
+function statRow(lbl, v) { return `<div class="st">${lbl}<i><u style="width:${Math.round(clamp(v, .04, 1) * 100)}%"></u></i></div>`; }
+function wDps(w) { return w.fire === 'beam' ? w.dps : w.dmg * (w.rate || 60) / 60 * (w.fire === 'burst' ? .7 : 1); }
+function wIcon(w) {
+  const c = w.color;
+  const sh = {
+    근접: `<rect x="8" y="17" width="58" height="5" rx="2.5" fill="${c}"/><rect x="66" y="15" width="16" height="9" rx="2" fill="#c8d0d4"/>`,
+    투척: `<path d="M45 6 L50 16 L60 19 L50 23 L45 33 L40 23 L30 19 L40 16Z" fill="${c}"/>`,
+    활: `<path d="M30 4 Q58 19 30 35" fill="none" stroke="${c}" stroke-width="3"/><path d="M30 4 L30 35 M22 19 H70" stroke="#c8d0d4" stroke-width="1.5"/>`,
+    특수: `<rect x="10" y="12" width="40" height="15" rx="4" fill="#c8d0d4"/><path d="M50 19 L84 10 L84 28Z" fill="${c}" opacity=".8"/>`,
+  }[w.cat] || `<rect x="8" y="13" width="56" height="11" rx="3" fill="#c8d0d4"/><rect x="64" y="16" width="20" height="4" fill="${c}"/><rect x="20" y="22" width="8" height="12" rx="2" fill="#c8d0d4"/><rect x="34" y="22" width="5" height="9" fill="#9fb0b2"/>`;
+  return `<svg class="ic" viewBox="0 0 90 39" aria-hidden="true">${sh}</svg>`;
+}
+function cardHtml(w, sel, idx) {
+  const dps = wDps(w);
+  return `<button class="card ${sel ? 'on' : ''}" data-w="${w.id}">${idx ? `<span class="no">${idx}</span>` : ''}${wIcon(w)}<b>${esc(w.name)}</b><span class="ct">${w.cat} · ${({ auto: '연사', semi: '단발', burst: '점사', charge: '충전', melee: '근접', throw: '투척', beam: '지속 광선' })[w.fire]}</span>${statRow('화력', dps / 110)}${statRow('사거리', Math.log(w.range + 1) / Math.log(81))}${statRow('정확도', 1 - w.spread * 6)}<span class="ds">${esc(w.desc)}</span></button>`;
+}
+function renderGrid(gridSel, chipSel, pickable) {
+  $(chipSel).innerHTML = CATS.map(c => `<button data-c="${c}" class="${c === gridCat ? 'on' : ''}">${c}</button>`).join('');
+  $(gridSel).innerHTML = WEAPONS.filter(w => gridCat === '전체' || w.cat === gridCat).map(w => { const i = S.picks.indexOf(w.id); return cardHtml(w, pickable && i >= 0, pickable && i >= 0 ? i + 1 : 0); }).join('');
+  $(chipSel).onclick = e => { const b = e.target.closest('[data-c]'); if (b) { gridCat = b.dataset.c; renderGrid(gridSel, chipSel, pickable); } };
+}
+$('#lo-grid').onclick = e => {
+  const b = e.target.closest('[data-w]'); if (!b || S.sentLoadout) return;
+  const id = b.dataset.w, i = S.picks.indexOf(id);
+  if (i >= 0) S.picks.splice(i, 1); else { if (S.picks.length >= 2) S.picks.shift(); S.picks.push(id); }
+  store.set('picks', S.picks); renderLoadout();
+};
+function renderLoadout() {
+  renderGrid('#lo-grid', '#chips', true);
+  [0, 1].forEach(i => { const w = WMAP[S.picks[i]]; const el = $('#slot' + i); el.textContent = w ? w.name : `${i + 1}번 무기`; el.classList.toggle('full', !!w); });
+  const b = $('#b-ready');
+  if (S.sentLoadout) { b.disabled = true; b.textContent = '다른 참가자를 기다리는 중…'; }
+  else { b.disabled = S.picks.length < 1; b.textContent = S.picks.length ? (S.solo ? '솔로 경기 시작' : '준비 완료') : '무기를 골라 주세요 (최대 2개)'; }
+}
+function openLoadout(ms) {
+  S.sentLoadout = false;
+  S.picks = store.get('picks', ['pulse', 'saber']).filter(id => WMAP[id]).slice(0, 2);
+  gridCat = '전체';
+  $('#b-lo-back').classList.toggle('hide', !S.solo);
+  clearInterval(loTimer);
+  loEnd = ms ? now() + ms : 0;
+  renderLoadoutTimer();
+  if (ms) loTimer = setInterval(renderLoadoutTimer, 250);
+  renderLoadout(); show('s-loadout');
+  if (!S.solo) Game.prepModel(); // 사람 인식 모델을 미리 불러오기
+}
+function renderLoadoutTimer() {
+  const t = $('#lo-timer');
+  if (!loEnd) { t.textContent = ''; return; }
+  const left = Math.max(0, Math.ceil((loEnd - now()) / 1000));
+  const ready = S.players.filter(p => p.ready).length;
+  t.textContent = `${left}초 · 준비 ${ready}/${S.players.length}`;
+  if (left <= 0) clearInterval(loTimer);
+}
+function sendLoadout() {
+  if (!S.picks.length) S.picks = ['pulse', 'saber'];
+  S.sentLoadout = true; Net.send({ t: 'loadout', w: S.picks }); renderLoadout();
+}
+$('#b-ready').onclick = async () => {
+  audio();
+  if (S.solo) { await Game.askMotion(); Game.start('solo', 3500); setTimeout(() => Game.go(0), 3500); }
+  else sendLoadout();
+};
+
+// ---------- 결과 ----------
+function showEnd(title, rank) {
+  S.phase = 'end';
+  $('#end-title').textContent = title;
+  $('#end-sub').textContent = S.solo ? '' : MODES[S.room?.mode]?.name || '';
+  $('#end-list').innerHTML = rank.map((p, i) => `<li><span class="tag">${i + 1}</span>${p.col ? `<span class="dot" style="background:${hsvCss(p.col)}"></span>` : ''}<span class="nm">${esc(p.name)}${p.id === S.myId ? ' (나)' : ''}</span><span class="tag">${esc(p.stat ?? `처치 ${p.kills | 0} · 체력 ${Math.ceil(p.hp)}`)}</span></li>`).join('');
+  $('#b-again').classList.toggle('hide', !S.solo && !Net.isHost);
+  $('#b-again').textContent = S.solo ? '다시 도전' : '대기실로 돌아가기';
+  show('s-end');
+}
+$('#b-again').onclick = () => { if (S.solo) openLoadout(0); else Net.send({ t: 'again' }); };
+$('#b-home').onclick = () => leaveAll();
+
+// ---------- 게임 엔진 ----------
+const cv = $('#fx'), ctx = cv.getContext('2d'), video = $('#cam');
+let W = 0, H = 0, DPR = 1;
+function resize() { DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); }
+addEventListener('resize', resize); resize();
+
+const Game = {
+  on: false, live: false, kind: null, stream: null, noCam: false, model: null, modelP: null,
+  slots: [], slot: 0, trig: false, dev: 0, buffUntil: 0, frozenUntil: 0, hp: MAX_HP, dead: false,
+  persons: [], aimInfo: null, fx: [], pend: [], drones: [], wave: 0, waveAt: 0, kills: 0, t0: 0, endAt: 0,
+  yaw: 0, pitch: 0, gyro: false, raf: 0, last: 0, detBusy: false, banner: '', bannerUntil: 0,
+
+  async askMotion() {
+    try { if (window.DeviceOrientationEvent?.requestPermission) await DeviceOrientationEvent.requestPermission(); } catch { }
+  },
+  prepModel() {
+    if (this.modelP) return this.modelP;
+    this.modelP = (async () => {
+      await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
+      await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+      this.model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+      return this.model;
+    })().catch(e => { this.modelP = null; throw e; });
+    return this.modelP;
+  },
+  async camOn() {
+    if (this.stream) return true;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      video.srcObject = this.stream; await video.play().catch(() => { });
+      this.noCam = false; return true;
+    } catch { this.noCam = true; return false; }
+  },
+  async start(kind, ms) {
+    this.kind = kind; this.on = true; this.live = false; this.dead = false;
+    this.hp = MAX_HP; this.dev = MODES[kind === 'solo' ? 'solo' : S.room.mode].device ? DEVICE_USES : 0;
+    this.buffUntil = this.frozenUntil = 0; this.fx = []; this.pend = []; this.drones = []; this.persons = []; this.kills = 0; this.wave = 0;
+    const picks = S.picks.length ? S.picks : ['pulse'];
+    this.slots = picks.map(id => ({ w: WMAP[id], ammo: WMAP[id].mag || 0, reloadEnd: 0, last: 0, burst: 0, nextB: 0, held: 0, spin: 0 }));
+    this.slot = 0;
+    $('#feed').innerHTML = '';
+    $('#b-device').classList.toggle('hide', !this.dev);
+    $('#ws1').classList.toggle('hide', this.slots.length < 2);
+    show('s-game'); resize();
+    this.setBanner('3', ms);
+    const cd = now() + ms; this.cdEnd = cd;
+    const ld = $('#loading');
+    const camOk = await this.camOn();
+    if (kind === 'multi') {
+      if (!camOk) { ld.classList.remove('hide'); $('#load-t').textContent = '카메라를 켤 수 없어요. 브라우저 설정에서 카메라를 허용해 주세요. (상대를 맞히려면 카메라가 필요해요)'; }
+      else if (!this.model) {
+        ld.classList.remove('hide'); $('#load-t').textContent = '사람 인식 모델 불러오는 중…'; $('#load-p').style.width = '40%';
+        try { await this.prepModel(); ld.classList.add('hide'); }
+        catch { $('#load-t').textContent = '사람 인식 모델을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'; }
+      }
+    } else { ld.classList.add('hide'); this.initSoloView(); }
+    if (!this.raf) { this.last = now(); this.raf = requestAnimationFrame(t => this.frame(t)); }
+    if (kind === 'multi') this.detect();
+  },
+  go(ms) {
+    this.live = true; this.t0 = now(); this.endAt = ms ? now() + ms : 0;
+    this.setBanner('시작!', 900);
+    if (this.kind === 'solo') this.nextWave();
+  },
+  stop() {
+    this.on = false; this.live = false; this.trig = false;
+    cancelAnimationFrame(this.raf); this.raf = 0;
+    this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; video.srcObject = null;
+    $('#loading').classList.add('hide');
+  },
+  setBanner(t, ms, sub = '') { this.banner = t; this.bannerSub = sub; this.bannerUntil = now() + ms; },
+  feed(t) { const li = document.createElement('li'); li.textContent = t; const f = $('#feed'); f.prepend(li); while (f.children.length > 5) f.lastChild.remove(); setTimeout(() => li.remove(), 6000); },
+  hurt(dmg, by) {
+    if (this.kind === 'solo') { this.hp = Math.max(0, this.hp - dmg); if (this.hp <= 0) this.soloOver(false); }
+    const v = $('#vig'); v.classList.remove('hit'); void v.offsetWidth; v.classList.add('hit'); setTimeout(() => v.classList.remove('hit'), 120);
+    sfx('hurt'); buzz(60);
+  },
+  freeze(ms) { this.frozenUntil = now() + ms; $('#vig').classList.add('frz'); setTimeout(() => { if (now() >= this.frozenUntil) $('#vig').classList.remove('frz'); }, ms + 20); },
+
+  // ----- 사람 인식 (멀티) -----
+  async detect() {
+    if (!this.on || this.kind !== 'multi') return;
+    if (this.model && !this.detBusy && video.readyState >= 2 && video.videoWidth) {
+      this.detBusy = true;
+      try {
+        const pr = await this.model.detect(video, 6, .4);
+        this.persons = pr.filter(p => p.class === 'person').map(p => ({ b: p.bbox, t: now() }));
+        const w = this.cur()?.w;
+        const a = w && this.aimPerson(w);
+        this.aimInfo = a ? { ...a, who: this.identify(a.b) } : null;
+      } catch { }
+      this.detBusy = false;
+    }
+    setTimeout(() => this.detect(), 110);
+  },
+  vmap() { const vw = video.videoWidth || W, vh = video.videoHeight || H, s = Math.max(W / vw, H / vh); return { s, ox: (W - vw * s) / 2, oy: (H - vh * s) / 2, vh }; },
+  aimPerson(w) {
+    const m = this.vmap(), cx = W / 2, cy = H / 2, tol = w.spread * Math.min(W, H) * 1.5 + 6;
+    let best = null;
+    for (const p of this.persons) {
+      if (now() - p.t > 600) continue;
+      const [x, y, bw, bh] = p.b, X = x * m.s + m.ox, Y = y * m.s + m.oy, BW = bw * m.s, BH = bh * m.s;
+      if (cx >= X - tol && cx <= X + BW + tol && cy >= Y - tol && cy <= Y + BH + tol) {
+        // 사람 키 약 1.7m가 화면 세로를 채우는 거리 ≈ 1.5m 기준으로 거리 추정
+        const frac = bh / m.vh, edge = y + bh >= m.vh - 4 || y <= 4;
+        const dist = (edge ? 1.1 : 1.5) / Math.max(.02, frac);
+        if (!best || dist < best.dist) best = { b: p.b, dist, box: [X, Y, BW, BH] };
+      }
+    }
+    return best;
+  },
+  identify(b) {
+    const m = me(); const teams = MODES[S.room?.mode]?.teams;
+    const foes = S.players.filter(p => p.id !== S.myId && p.alive && !(teams && m && p.team === m.team));
+    if (!foes.length) return null;
+    const [x, y, bw, bh] = b;
+    let c;
+    try { c = sampleRegion(video, x + bw * .3, y + bh * .28, bw * .4, bh * .27); } catch { return foes.length === 1 ? foes[0] : null; }
+    if (teams) return foes.reduce((a, f) => colorDist(c, f.col) < colorDist(c, a.col) ? f : a, foes[0]);
+    if (foes.length === 1) return foes[0];
+    const sc = foes.map(f => [f, colorDist(c, f.col)]).sort((a, b) => a[1] - b[1]);
+    return sc[0][1] < .75 ? sc[0][0] : null;
+  },
+
+  // ----- 솔로: 가상 공간 시점 -----
+  initSoloView() {
+    if (this._oriBound) return;
+    this._oriBound = true;
+    addEventListener('deviceorientation', e => {
+      if (e.alpha == null && e.webkitCompassHeading == null) return;
+      this.gyro = true;
+      const yaw = e.webkitCompassHeading != null ? e.webkitCompassHeading : 360 - e.alpha;
+      const pitch = clamp((e.beta || 90) - 90, -80, 80);
+      this.yaw += wrap(yaw - this.yaw) * .35; this.yaw = (this.yaw + 360) % 360;
+      this.pitch += (pitch - this.pitch) * .35;
+    });
+    let drag = null;
+    cv.addEventListener('pointerdown', e => { if (!this.gyro) drag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch }; });
+    addEventListener('pointermove', e => { if (drag) { this.yaw = (drag.yaw - (e.clientX - drag.x) * .25 + 360) % 360; this.pitch = clamp(drag.pitch + (e.clientY - drag.y) * .2, -60, 60); } });
+    addEventListener('pointerup', () => drag = null);
+  },
+  fov() { const vf = this.noCam ? 60 : 62, hf = 2 * Math.atan(Math.tan(vf * Math.PI / 360) * W / H) * 180 / Math.PI; return { vf, hf }; },
+  proj(yaw, pitch, dist, size) {
+    const { vf, hf } = this.fov(), dy = wrap(yaw - this.yaw), dp = pitch - this.pitch;
+    if (Math.abs(dy) > 85) return { x: 0, y: 0, r: 0, vis: false, dy };
+    const R = Math.PI / 180;
+    const x = W / 2 + Math.tan(dy * R) / Math.tan(hf / 2 * R) * W / 2;
+    const y = H / 2 - Math.tan(dp * R) / Math.tan(vf / 2 * R) * H / 2;
+    const r = size / dist / Math.tan(vf / 2 * R) * H / 2;
+    return { x, y, r, vis: x > -r && x < W + r && y > -r && y < H + r, dy };
+  },
+  nextWave() {
+    this.wave++;
+    const plan = [null, ['d', 'd', 'd'], ['d', 'd', 'd', 'f', 'f'], ['d', 'd', 'f', 'f', 't', 'd', 'f'], ['f', 'f', 'f', 't', 't', 'd', 'd', 'f', 'd'], ['B', 'd', 'f', 'f', 'd']][this.wave];
+    if (!plan) return this.soloOver(true);
+    this.setBanner(this.wave === 5 ? '보스 출현!' : `${this.wave} 웨이브`, 1800, this.wave === 5 ? '거대한 모선을 쓰러뜨리세요' : '주변을 둘러보며 드론을 찾으세요');
+    this.pendSpawn = plan.length;
+    plan.forEach((k, i) => setTimeout(() => { this.pendSpawn--; if (this.on && this.live) this.spawn(k); }, 1200 + i * 700));
+  },
+  spawn(k) {
+    const T = { d: { hp: 30, size: .45, spd: 14, dmg: 5, fi: 4200, c: '#ff5a47' }, f: { hp: 20, size: .35, spd: 30, dmg: 4, fi: 3200, c: '#ffd23d' }, t: { hp: 90, size: .7, spd: 8, dmg: 9, fi: 5200, c: '#e47aff' }, B: { hp: 700, size: 2.2, spd: 6, dmg: 12, fi: 2600, c: '#ff3d5e' } }[k];
+    this.drones.push({ k, ...T, max: T.hp, yaw: (this.yaw + rnd(-150, 150) + 360) % 360, pitch: rnd(-5, 22), dist: k === 'B' ? 16 : rnd(7, 14), tDist: rnd(5, 12), vy: rnd(-1, 1) * T.spd, nextFire: now() + rnd(1500, T.fi), charge: 0, mode: 'shoot', frz: 0, burn: 0, dead: false, spin: rnd(0, 6) });
+  },
+  updDrones(dt, t) {
+    for (const d of this.drones) {
+      if (d.dead) continue;
+      const slow = t < d.frz ? .3 : 1;
+      if (t < d.burn && (d._bt || 0) < t) { d._bt = t + 500; this.dmgDrone(d, 3); }
+      if (Math.random() < dt / 2500) d.vy = rnd(-1, 1) * d.spd;
+      d.yaw = (d.yaw + d.vy * slow * dt / 1000 + 360) % 360;
+      d.pitch = clamp(d.pitch + Math.sin(t / 900 + d.spin) * dt / 400, -10, 30);
+      d.dist += (d.tDist - d.dist) * Math.min(1, dt / 1200) * slow;
+      d.spin += dt / 80;
+      if (!d.charge && t >= d.nextFire) {
+        d.mode = d.k !== 'B' && Math.random() < .35 ? 'ram' : 'shoot';
+        d.charge = t + (d.mode === 'ram' ? 2200 : 1100) / slow;
+        if (d.mode === 'ram') { d.tDist = 1.4; d.vy *= .2; }
+      }
+      if (d.charge && t >= d.charge) {
+        d.charge = 0; d.nextFire = t + d.fi * rnd(.8, 1.3);
+        this.hurt(d.mode === 'ram' ? d.dmg * 2 : d.dmg);
+        if (d.mode === 'ram') { d.tDist = rnd(6, 12); d.mode = 'shoot'; }
+        if (d.k === 'B' && Math.random() < .5 && this.drones.filter(x => !x.dead).length < 6) this.spawn('f');
+      }
+    }
+    if (this.live && this.wave && !this.pendSpawn && this.drones.length && this.drones.every(d => d.dead) && !this._waveWait) {
+      this._waveWait = true; setTimeout(() => { this._waveWait = false; this.drones = []; if (this.on && this.live) this.nextWave(); }, 2200);
+    }
+  },
+  aimDrone(w) {
+    let best = null; const tol = w.spread * Math.min(W, H) * 1.5 + 4;
+    for (const d of this.drones) {
+      if (d.dead) continue;
+      const p = this.proj(d.yaw, d.pitch, d.dist, d.size);
+      if (!p.vis) continue;
+      if (Math.hypot(p.x - W / 2, p.y - H / 2) <= p.r + tol && (!best || d.dist < best.dist)) best = { d, dist: d.dist, p };
+    }
+    return best;
+  },
+  dmgDrone(d, dmg) {
+    if (d.dead) return;
+    d.hp -= dmg;
+    if (d.hp <= 0) { d.dead = true; this.kills++; sfx('boom'); const p = this.proj(d.yaw, d.pitch, d.dist, d.size); this.fx.push({ k: 'boom', x: p.x, y: p.y, r: p.r, t: now(), life: 500, c: d.c, yaw: d.yaw, pitch: d.pitch, dist: d.dist }); }
+  },
+  soloOver(win) {
+    if (!this.on) return;
+    const sec = Math.round((now() - this.t0) / 1000);
+    this.stop();
+    const best = store.get('soloBest', 0), score = this.kills * 100 + (win ? 1000 : 0) + (win ? Math.max(0, 600 - sec) * 5 : 0);
+    if (score > best) store.set('soloBest', score);
+    showEnd(win ? '솔로 클리어!' : '쓰러졌어요', [{ name: S.name, id: S.myId, stat: `${win ? '보스 격파' : this.wave + ' 웨이브'} · 처치 ${this.kills} · ${sec}초` }, { name: '최고 점수', stat: `${Math.max(best, score)}점 (이번 ${score}점)` }]);
+  },
+
+  // ----- 무기 -----
+  cur() { return this.slots[this.slot]; },
+  canAct() { return this.on && this.live && !this.dead; },
+  interval(w, t) { let i = 60000 / (w.rate || 60); if (t < this.buffUntil) i *= .6; if (t < this.frozenUntil) i *= 1.8; return i; },
+  press() {
+    this.trig = true; if (!this.canAct()) return;
+    const s = this.cur(), w = s.w, t = now();
+    if (s.reloadEnd) return;
+    if (w.fire === 'charge') { if (s.ammo > 0 || t < this.buffUntil) s.held = t; else this.reload(); return; }
+    if (w.fire === 'burst') { if (!s.burst && t - s.last >= w.cd && (s.ammo > 0 || t < this.buffUntil)) { s.burst = w.burst; s.nextB = t; } else if (s.ammo <= 0) this.reload(); return; }
+    if (w.fire === 'auto' && !w.spin && t - s.last >= this.interval(w, t)) { if (s.ammo > 0 || t < this.buffUntil) this.shoot(s, t); else { sfx('empty'); this.reload(); } return; }
+    if (['semi', 'throw', 'melee'].includes(w.fire) && t - s.last >= this.interval(w, t)) {
+      if (w.fire === 'melee' || s.ammo > 0 || t < this.buffUntil) this.shoot(s, t); else { sfx('empty'); this.reload(); }
+    }
+  },
+  release() {
+    this.trig = false;
+    const s = this.cur(); if (!s) return;
+    if (s.w.fire === 'charge' && s.held) { const t = now(), need = s.w.charge * (t < this.frozenUntil ? 1.5 : 1) * (t < this.buffUntil ? .5 : 1); if (t - s.held >= need && this.canAct()) this.shoot(s, t); s.held = 0; }
+  },
+  reload() {
+    const s = this.cur(), w = s?.w; if (!w?.mag || s.reloadEnd || s.ammo >= w.mag) return;
+    s.reloadEnd = now() + w.reload * (now() < this.frozenUntil ? 1.5 : 1); s.held = 0; s.burst = 0;
+  },
+  swap(i) { if (i === this.slot || !this.slots[i]) return; const s = this.cur(); s.held = 0; s.burst = 0; this.slot = i; },
+  useDevice() {
+    if (!this.dev || !this.canAct()) return;
+    this.dev--; const t = now();
+    this.slots.forEach(s => { s.ammo = s.w.mag || 0; s.reloadEnd = 0; s.spin = s.w.spin || 0; });
+    this.buffUntil = t + DEVICE_MS; this.frozenUntil = 0; $('#vig').classList.remove('frz');
+    sfx('device'); buzz(30); this.setBanner('쿨다운 장치', 900, '5초간 재장전 없이 빠르게');
+  },
+  tickWeapon(dt, t) {
+    for (const s of this.slots) if (s.reloadEnd && t >= s.reloadEnd) { s.reloadEnd = 0; s.ammo = s.w.mag; }
+    const s = this.cur(); if (!s) return; const w = s.w;
+    const buff = t < this.buffUntil;
+    this.beamOn = false;
+    if (!this.canAct()) return;
+    if (w.fire === 'auto') {
+      if (this.trig) {
+        if (w.spin) s.spin = Math.min(w.spin, s.spin + dt);
+        if (!s.reloadEnd && (!w.spin || s.spin >= w.spin) && t - s.last >= this.interval(w, t)) {
+          if (s.ammo > 0 || buff) this.shoot(s, t); else this.reload();
+        }
+      } else if (w.spin) s.spin = Math.max(0, s.spin - dt * 1.5);
+    }
+    if (w.fire === 'burst' && s.burst > 0 && t >= s.nextB) {
+      if (s.ammo > 0 || buff) { this.shoot(s, t); s.burst--; s.nextB = t + 60000 / w.rate; } else s.burst = 0;
+    }
+    if (w.fire === 'beam' && this.trig && !s.reloadEnd) {
+      if (s.ammo > 0 || buff) {
+        this.beamOn = true;
+        if (!buff) s.ammo = Math.max(0, s.ammo - w.drain * dt / 1000);
+        if (t - s.last >= (t < this.frozenUntil ? 180 : 100)) { s.last = t; this.beamTick(w); }
+      } else this.reload();
+    }
+    if (w.mag && s.ammo <= 0 && !s.reloadEnd && !buff && w.fire !== 'beam') this.reload();
+  },
+  target(w) { return this.kind === 'solo' ? this.aimDrone(w) : this.aimPerson(w); },
+  shoot(s, t) {
+    const w = s.w; s.last = t;
+    if (w.mag && t >= this.buffUntil) s.ammo = Math.max(0, s.ammo - 1);
+    sfx(w.fire === 'melee' ? 'melee' : w.fire === 'throw' ? 'throw' : w.dmg >= 40 ? 'heavy' : 'shot');
+    const tg = this.target(w);
+    const inRange = tg && tg.dist <= w.range;
+    let dmg = w.dmg;
+    if (w.falloff && tg) dmg = Math.round(dmg * (1 - clamp(tg.dist / w.range, 0, 1) * .6));
+    if (w.fire === 'melee') this.fx.push({ k: 'slash', t, life: 220, c: w.color, dir: Math.random() < .5 ? 1 : -1 });
+    else if (w.fire === 'throw') this.fx.push({ k: 'proj', t, life: inRange ? tg.dist / w.speed * 1000 : 450, c: w.color, w: w.id });
+    else this.fx.push({ k: 'tracer', t, life: 110, c: w.color });
+    if (!inRange) { if (tg && w.fire === 'melee') this.float('너무 멀어요', '#fff'); else if (tg) this.float('사거리 밖', '#fff'); return; }
+    const delay = w.fire === 'throw' ? tg.dist / w.speed * 1000 : 0;
+    this.land(w, tg, dmg, delay);
+  },
+  beamTick(w) {
+    const tg = this.target(w);
+    if (tg && tg.dist <= w.range) this.land(w, tg, w.dps / 10, 0, true);
+  },
+  land(w, tg, dmg, delay, quiet) {
+    if (this.kind === 'solo') {
+      const go = () => { if (tg.d.dead) return; this.dmgDrone(tg.d, dmg); if (w.status === 'freeze') tg.d.frz = now() + 3000; if (w.status === 'burn') tg.d.burn = now() + 3000; this.hitMark(dmg, quiet); };
+      delay ? setTimeout(go, delay) : go();
+      return;
+    }
+    const who = this.identify(tg.b);
+    if (!who) { if (!quiet) this.float('누군지 식별 못 함', '#ffd23d'); return; }
+    const go = () => { Net.send({ t: 'hit', target: who.id, dmg, w: w.id }); this.hitMark(dmg, quiet, who.name); };
+    delay ? setTimeout(go, delay) : go();
+  },
+  hitMark(dmg, quiet, name) {
+    this.fx.push({ k: 'hm', t: now(), life: 180 });
+    if (!quiet) { sfx('hit'); this.float(`-${Math.round(dmg)}${name ? ' ' + name : ''}`, '#ff5a47'); }
+  },
+  float(text, c) { this.fx.push({ k: 'txt', t: now(), life: 800, text, c, x: W / 2 + rnd(-30, 30), y: H / 2 - 50 }); },
+
+  // ----- 화면 그리기 -----
+  frame(t) {
+    if (!this.on) { this.raf = 0; return; }
+    const dt = Math.min(60, t - this.last); this.last = t;
+    this.tickWeapon(dt, t);
+    if (this.kind === 'solo' && this.live) this.updDrones(dt, t);
+    if (this.kind === 'multi') { const m = me(); if (m && !m.alive && !this.dead && this.live) { this.dead = true; this.setBanner('탈락', 3000, '남은 경기를 관전하세요'); } }
+    if (this.endAt && this.kind === 'solo' && t > this.endAt) this.soloOver(false);
+    this.draw(t); this.hud(t);
+    this.raf = requestAnimationFrame(tt => this.frame(tt));
+  },
+  draw(t) {
+    ctx.clearRect(0, 0, W, H);
+    if (this.kind === 'solo' && this.noCam) this.drawArena();
+    if (this.kind === 'solo') this.drawDrones(t);
+    if (this.kind === 'multi') {
+      const m = this.vmap();
+      for (const p of this.persons) {
+        if (t - p.t > 600) continue;
+        const [x, y, bw, bh] = p.b, X = x * m.s + m.ox, Y = y * m.s + m.oy, BW = bw * m.s, BH = bh * m.s, L = Math.min(BW, BH) * .18;
+        const lock = this.aimInfo && this.aimInfo.b === p.b;
+        ctx.strokeStyle = lock ? '#ff5a47' : '#ffffff88'; ctx.lineWidth = lock ? 3 : 2;
+        ctx.beginPath();
+        [[X, Y, 1, 1], [X + BW, Y, -1, 1], [X, Y + BH, 1, -1], [X + BW, Y + BH, -1, -1]].forEach(([a, b, sx, sy]) => { ctx.moveTo(a + sx * L, b); ctx.lineTo(a, b); ctx.lineTo(a, b + sy * L); });
+        ctx.stroke();
+      }
+    }
+    const gx = W * .78, gy = H + 10;
+    if (this.beamOn) {
+      const w = this.cur().w; ctx.strokeStyle = w.color; ctx.lineWidth = w.id === 'flame' ? 18 : 6; ctx.globalAlpha = .75; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(gx, gy);
+      for (let i = 1; i <= 8; i++) { const f = i / 8; ctx.lineTo(gx + (W / 2 - gx) * f + (w.id === 'tesla' ? rnd(-14, 14) : rnd(-3, 3)) * (1 - f * .5), gy + (H / 2 - gy) * f + rnd(-3, 3)); }
+      ctx.stroke(); ctx.globalAlpha = 1;
+      if (Math.random() < .3) sfx('beam');
+    }
+    this.fx = this.fx.filter(f => t - f.t < f.life);
+    for (const f of this.fx) {
+      const k = (t - f.t) / f.life;
+      ctx.globalAlpha = 1 - k;
+      if (f.k === 'tracer') { ctx.strokeStyle = f.c; ctx.lineWidth = 5 * (1 - k) + 1; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(W / 2, H / 2); ctx.stroke(); ctx.fillStyle = f.c; ctx.beginPath(); ctx.arc(W / 2, H / 2, 10 * (1 - k), 0, 7); ctx.fill(); }
+      else if (f.k === 'slash') { ctx.strokeStyle = f.c; ctx.lineWidth = 14; ctx.lineCap = 'round'; ctx.beginPath(); const r = Math.min(W, H) * .32, a0 = f.dir > 0 ? -2.4 : -.7, a1 = f.dir > 0 ? -.7 : -2.4; ctx.arc(W / 2, H / 2 + r * .9, r, a0, a0 + (a1 - a0) * Math.min(1, k * 2.5), f.dir < 0); ctx.stroke(); }
+      else if (f.k === 'proj') { ctx.globalAlpha = 1; const x = gx + (W / 2 - gx) * k, y = gy + (H / 2 - gy) * k, s = 22 * (1 - k * .7); ctx.save(); ctx.translate(x, y); ctx.rotate(t / 40); ctx.fillStyle = f.c; ctx.beginPath(); if (f.w === 'launcher') ctx.arc(0, 0, s * .7, 0, 7); else if (f.w === 'disc') { ctx.arc(0, 0, s * .8, 0, 7); } else for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, rr = i % 2 ? s * .3 : s; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } ctx.fill(); ctx.restore(); }
+      else if (f.k === 'hm') { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { ctx.moveTo(W / 2 + a * 10, H / 2 + b * 10); ctx.lineTo(W / 2 + a * 20, H / 2 + b * 20); }); ctx.stroke(); }
+      else if (f.k === 'txt') { ctx.fillStyle = f.c; ctx.font = '700 18px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center'; ctx.fillText(f.text, f.x, f.y - k * 40); }
+      else if (f.k === 'boom') { const p = this.proj(f.yaw, f.pitch, f.dist, 1); if (p.vis) { ctx.fillStyle = f.c; ctx.beginPath(); ctx.arc(p.x, p.y, (f.r || 30) * (1 + k * 2), 0, 7); ctx.fill(); } }
+      ctx.globalAlpha = 1;
+    }
+  },
+  drawArena() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    const hz = H / 2 + Math.tan(this.pitch * Math.PI / 180) / Math.tan(31 * Math.PI / 180) * H / 2;
+    g.addColorStop(0, '#0b1d24'); g.addColorStop(clamp(hz / H, 0, 1), '#16363b'); g.addColorStop(clamp(hz / H, 0, 1), '#101a1c'); g.addColorStop(1, '#0a0f10');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#2a3a3e'; ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = 1; i < 12; i++) { const y = hz + (H - hz) * (i * i) / 121; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    for (let a = 0; a < 360; a += 15) { const p = this.proj(a, 0, 1, 1); if (p.vis || Math.abs(p.dy) < 80) { ctx.moveTo(p.x, hz); ctx.lineTo(W / 2 + (p.x - W / 2) * 6, H * 3); } }
+    ctx.stroke();
+    ctx.fillStyle = '#9fb0b2'; ctx.font = '700 14px sans-serif'; ctx.textAlign = 'center';
+    [['북', 0], ['동', 90], ['남', 180], ['서', 270]].forEach(([n, a]) => { const p = this.proj(a, 0, 1, 1); if (p.vis) ctx.fillText(n, p.x, hz - 8); });
+  },
+  drawDrones(t) {
+    for (const d of this.drones) {
+      if (d.dead) continue;
+      const p = this.proj(d.yaw, d.pitch, d.dist, d.size);
+      if (!p.vis) {
+        // 화면 밖 드론 방향 표시
+        const left = wrap(d.yaw - this.yaw) < 0, y = clamp(H / 2 - (d.pitch - this.pitch) * 6, 80, H - 200);
+        ctx.fillStyle = d.charge ? '#ff2a2a' : d.c; ctx.beginPath();
+        const x = left ? 14 : W - 14, s = left ? 1 : -1;
+        ctx.moveTo(x, y); ctx.lineTo(x + s * 20, y - 13); ctx.lineTo(x + s * 20, y + 13); ctx.fill();
+        continue;
+      }
+      const r = Math.max(6, p.r);
+      ctx.save(); ctx.translate(p.x, p.y);
+      if (d.charge) { ctx.fillStyle = '#ff2a2a'; ctx.globalAlpha = .25 + .25 * Math.sin(t / 60); ctx.beginPath(); ctx.arc(0, 0, r * 1.8, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+      if (d.k === 'B') {
+        ctx.fillStyle = '#2a1420'; ctx.strokeStyle = d.c; ctx.lineWidth = Math.max(2, r * .06);
+        ctx.beginPath(); for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + d.spin * .02; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r * .6); } ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = d.charge ? '#fff' : d.c; ctx.beginPath(); ctx.arc(0, 0, r * .22, 0, 7); ctx.fill();
+      } else {
+        ctx.strokeStyle = '#c8d0d4'; ctx.lineWidth = Math.max(1.5, r * .08);
+        ctx.beginPath(); ctx.moveTo(-r, -r * .2); ctx.lineTo(r, -r * .2); ctx.stroke();
+        ctx.fillStyle = '#c8d0d455';
+        [-1, 1].forEach(sx => { ctx.beginPath(); ctx.ellipse(sx * r, -r * .3, r * .5 * Math.abs(Math.sin(d.spin)), r * .1, 0, 0, 7); ctx.fill(); });
+        ctx.fillStyle = '#1d2a2e'; ctx.beginPath(); ctx.arc(0, 0, r * .55, 0, 7); ctx.fill();
+        ctx.fillStyle = d.charge ? '#fff' : d.c; ctx.beginPath(); ctx.arc(0, r * .05, r * .25, 0, 7); ctx.fill();
+        if (t < d.frz) { ctx.strokeStyle = '#8fe8ff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, r * .7, 0, 7); ctx.stroke(); }
+        if (t < d.burn) { ctx.fillStyle = '#ff7a1a99'; ctx.beginPath(); ctx.arc(rnd(-r, r) * .4, -r * .5, r * .2, 0, 7); ctx.fill(); }
+      }
+      if (d.hp < d.max) { ctx.fillStyle = '#0009'; ctx.fillRect(-r, -r - 12, r * 2, 5); ctx.fillStyle = d.c; ctx.fillRect(-r, -r - 12, r * 2 * d.hp / d.max, 5); }
+      ctx.restore();
+    }
+  },
+  hud(t) {
+    const hp = this.kind === 'solo' ? this.hp : (me()?.hp ?? MAX_HP);
+    $('#hp i').style.width = clamp(hp, 0, 100) + '%'; const ht = String(Math.ceil(hp)); if ($('#hp-t').textContent !== ht) $('#hp-t').textContent = ht;
+    let info;
+    if (this.kind === 'solo') info = `솔로 · ${this.wave || 1} 웨이브 · 남은 드론 ${this.drones.filter(d => !d.dead).length} · 처치 ${this.kills}${this.gyro ? '' : ' · 화면을 끌어 둘러보기'}`;
+    else {
+      const alive = S.players.filter(p => p.alive), left = this.endAt ? Math.max(0, Math.ceil((this.endAt - t) / 1000)) : 0;
+      const tm = this.endAt ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '';
+      info = `${MODES[S.room?.mode]?.name || ''} · 생존 ${alive.length}/${S.players.length}${tm}`;
+    }
+    if ($('#info').textContent !== info) $('#info').textContent = info;
+    this.slots.forEach((s, i) => {
+      const el = $('#ws' + i); el.classList.toggle('on', i === this.slot);
+      const a = s.reloadEnd ? `재장전 ${Math.max(0, (s.reloadEnd - t) / 1000).toFixed(1)}초` : s.w.fire === 'melee' ? '근접' : s.w.fire === 'beam' ? `연료 ${Math.ceil(s.ammo)}%` : `${s.ammo} / ${s.w.mag}`;
+      const txt = (t < this.buffUntil && s.w.mag ? '∞ ' : '') + a;
+      if (el.querySelector('b').textContent !== s.w.name) el.querySelector('b').textContent = s.w.name;
+      if (el.querySelector('span').textContent !== txt) el.querySelector('span').textContent = txt;
+    });
+    const dv = $('#b-device'); dv.classList.toggle('act', t < this.buffUntil); dv.disabled = !this.dev && t >= this.buffUntil; $('#dev-n').textContent = t < this.buffUntil ? ((this.buffUntil - t) / 1000).toFixed(1) + '초' : `${this.dev}회 남음`;
+    const xh = $('#xh'), w = this.cur()?.w;
+    let lockName = '';
+    if (this.kind === 'multi' && this.aimInfo) lockName = this.aimInfo.who ? `${this.aimInfo.who.name} · ${this.aimInfo.dist.toFixed(1)}m` : `? · ${this.aimInfo.dist.toFixed(1)}m`;
+    if (this.kind === 'solo' && w) { const a = this.aimDrone(w); if (a) lockName = `${a.d.k === 'B' ? '모선' : '드론'} · ${a.dist.toFixed(1)}m${a.dist > w.range ? ' (사거리 밖)' : ''}`; }
+    xh.classList.toggle('lock', !!lockName); if ($('#xh-name').textContent !== lockName) $('#xh-name').textContent = lockName;
+    const sc = w?.zoom ? 1.6 : 1; xh.style.transform = `scale(${sc})`;
+    const s = this.cur(), ch = $('#charge');
+    if (s?.held && w.fire === 'charge') { ch.style.display = 'block'; ch.firstChild.style.width = Math.min(100, (t - s.held) / (w.charge * (t < this.buffUntil ? .5 : 1)) * 100) + '%'; }
+    else if (s?.w.spin && this.trig) { ch.style.display = 'block'; ch.firstChild.style.width = s.spin / s.w.spin * 100 + '%'; }
+    else ch.style.display = 'none';
+    const bn = $('#banner');
+    if (!this.live && this.cdEnd) { const n = Math.ceil((this.cdEnd - t) / 1000); this.banner = n > 0 ? String(n) : ''; this.bannerUntil = t + 100; this.bannerSub = ''; }
+    const btxt = t < this.bannerUntil ? this.banner + '|' + (this.bannerSub || '') : '';
+    if (bn.dataset.v !== btxt) { bn.dataset.v = btxt; bn.innerHTML = btxt ? `${esc(this.banner)}${this.bannerSub ? `<small>${esc(this.bannerSub)}</small>` : ''}` : ''; }
+  },
+};
+
+// 조작
+const fireBtn = $('#b-fire');
+fireBtn.addEventListener('pointerdown', e => { e.preventDefault(); audio(); fireBtn.setPointerCapture?.(e.pointerId); fireBtn.classList.add('down'); Game.press(); });
+['pointerup', 'pointercancel'].forEach(ev => fireBtn.addEventListener(ev, () => { fireBtn.classList.remove('down'); Game.release(); }));
+fireBtn.addEventListener('contextmenu', e => e.preventDefault());
+$('#ws0').onclick = () => Game.swap(0);
+$('#ws1').onclick = () => Game.swap(1);
+$('#b-reload').onclick = () => Game.reload();
+$('#b-device').onclick = () => Game.useDevice();
+$('#b-quit').onclick = () => {
+  modal(`<h3 style="margin-top:0">경기에서 나갈까요?</h3><p class="hint">${S.solo ? '이번 기록은 저장되지 않아요.' : Net.isHost ? '방장이 나가면 방이 닫혀요.' : '다시 들어올 수 없어요.'}</p><button id="q-yes" class="pri wide">나가기</button><button id="q-no" class="wide">계속하기</button>`);
+  $('#q-yes').onclick = () => { closeModal(); leaveAll(); };
+  $('#q-no').onclick = closeModal;
+};
+addEventListener('keydown', e => {
+  if (!$('#s-game').classList.contains('on') || e.repeat) return;
+  if (e.code === 'Space') { e.preventDefault(); Game.press(); }
+  else if (e.key === 'r' || e.key === 'R') Game.reload();
+  else if (e.key === '1') Game.swap(0); else if (e.key === '2') Game.swap(1);
+  else if (e.key === 'q' || e.key === 'Q') Game.swap(Game.slot ? 0 : 1);
+  else if (e.key === 'e' || e.key === 'E') Game.useDevice();
+  else if (e.key === 'ArrowLeft') Game.yaw = (Game.yaw - 10 + 360) % 360;
+  else if (e.key === 'ArrowRight') Game.yaw = (Game.yaw + 10) % 360;
+});
+addEventListener('keyup', e => { if (e.code === 'Space') Game.release(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { Game.trig = false; } });
+}
