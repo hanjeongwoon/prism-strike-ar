@@ -958,12 +958,13 @@ const Game = {
     this.land(w, tg, dmg, delay);
   },
   beamTick(w) {
-    const tg = this.target(w);
-    if (tg && tg.dist <= this.reach(w)) this.land(w, tg, w.dps / 10, 0, true);
+    const tg = this.target(w), hit = tg && tg.dist <= this.reach(w) && !this.blocked(tg.dist);
+    V3()?.beamHit(hit ? tg.dist : 0);
+    if (hit) this.land(w, tg, w.dps / 10, 0, true);
   },
   land(w, tg, dmg, delay, quiet) {
     if (this.kind === 'solo') {
-      const go = () => { if (tg.d.dead) return; if (!quiet || Math.random() < .3) V3()?.impact(tg.d.dist, w.color); this.dmgDrone(tg.d, dmg); if (w.status === 'freeze') tg.d.frz = now() + 3000; if (w.status === 'burn') tg.d.burn = now() + 3000; this.hitMark(dmg, quiet); };
+      const go = () => { if (tg.d.dead) return; if (w.fire !== 'beam' && (!quiet || Math.random() < .3)) V3()?.impact(tg.d.dist, w.color); this.dmgDrone(tg.d, dmg); if (w.status === 'freeze') tg.d.frz = now() + 3000; if (w.status === 'burn') tg.d.burn = now() + 3000; this.hitMark(dmg, quiet); };
       delay ? setTimeout(go, delay) : go();
       return;
     }

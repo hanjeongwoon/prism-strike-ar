@@ -547,7 +547,7 @@ const View3D = {
     video.addEventListener('loadedmetadata', fitVideo);
     useGyro = false; ori.has = false;
   },
-  stop() { ropeFree(); for (const [, t] of tags) scene.remove(t.o); tags.clear(); zoom = zoomT = 1; adsKind = null; adsK = 0; if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
+  stop() { ropeFree(); [flamePool, mistPool].forEach(P => P?.age.fill(1e9)); beamTo = 0; for (const [, t] of tags) scene.remove(t.o); tags.clear(); zoom = zoomT = 1; adsKind = null; adsK = 0; if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
   get xrOk() { return xrOk; },
   get xrWhy() { return xrWhy; },
   xrErr: '',
@@ -659,7 +659,8 @@ const View3D = {
     fx.push({ o, t: performance.now(), life: ms, upd(k) { o.position.lerpVectors(from, to, k); o.position.y += Math.sin(k * Math.PI) * .15; o.rotation.z += .5; o.rotation.y += w.id === 'disc' ? .3 : 0; } });
   },
   impact(dist, color) { const p = aimPoint(dist, new THREE.Vector3()); burst(p, color, 18, 3, .12, 400); flash(p, color, .25, 200); },
-  beam(on, w) { beamOn = on; if (beamOn && w) beamColor = w; },
+  beam(on, w) { beamOn = on; if (beamOn && w) beamColor = w; if (!on) beamTo = 0; },
+  beamHit(d) { beamTo = d || 0; },
   reload(ms) { reloadT = performance.now(); reloadDur = ms; },
   charge(k) { chargeK = k; },
   spin(k) { spinV = k; },
@@ -719,7 +720,7 @@ const View3D = {
       held.visible = !(adsK > .85 && (adsKind === 'scope' || adsKind === 'rail' || adsKind === 'acog'));
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
       held.children.forEach(ch => { if (ch.name === 'coil') ch.material.color.setScalar(1 + chargeK * 5); });
-      const ar = held.getObjectByName('arrow'); if (ar) { ar.position.z = -.25 + chargeK * .12; ar.visible = now - bowShotT > 450; }
+      const ar = held.getObjectByName('arrow'); if (ar) { ar.position.z = -.25 + chargeK * .12; ar.visible = now - bowShotT > 450 && !(reloadT && now - reloadT < reloadDur); } // 재장전이 끝나야 새 화살
       const bw = held.userData.bow;
       if (bw) { // 활: 당긴 정도(k)만큼 날개가 휘고 시위가 화살 끝을 잡고 뒤로
         const since = now - bowShotT, rel = since < 380 ? Math.exp(-since / 70) * Math.cos(since / 22) : 0; // 놓은 뒤 시위 떨림
@@ -736,7 +737,7 @@ const View3D = {
         const drawW = new THREE.Vector3(0, -.075, -.085).applyMatrix4(camera.matrixWorld);
         const np = bw.b.worldToLocal(braceW.lerp(drawW, k));
         bw.strs.forEach((m, i) => { const tp = tl[i]; m.position.copy(tp).add(np).multiplyScalar(.5); m.scale.set(1, tp.distanceTo(np), 1); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), np.clone().sub(tp).normalize()); });
-        bw.arrow.position.copy(np); bw.arrow.visible = since > 450 || k > 0;
+        bw.arrow.position.copy(np); bw.arrow.visible = (since > 450 && !(reloadT && now - reloadT < reloadDur)) || k > 0;
         { const rest = bw.b.localToWorld(new THREE.Vector3(0, .03, bw.RZ)), nw = bw.b.localToWorld(np.clone()); if (rest.distanceToSquared(nw) > 1e-6) { bw.arrow.lookAt(k > .05 ? rest : aimPoint(30, new THREE.Vector3())); bw.arrow.rotateY(Math.PI); } } // 화살은 활 손잡이의 화살 받침을 지나요
       }
       const blade = held.getObjectByName('blade'); if (blade) blade.scale.x = blade.scale.z = 1 + Math.sin(now / 30) * .08;
@@ -766,16 +767,8 @@ const View3D = {
       }
       const hd = held.getObjectByName('held'); if (hd) { hd.visible = throwHide < .5 && now > discOut; hd.rotation.z += .02; }
     }
-    // 지속 광선
-    if (beamOn && held) {
-      if (!beamMesh) { beamMesh = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: fxBlend() })); scene.add(beamMesh); }
-      const w = beamColor, from = muzzleWorld(new THREE.Vector3()), to = aimPoint(w.range, new THREE.Vector3());
-      to.add(tmpV.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(w.id === 'tesla' ? .25 : .05));
-      beamMesh.material.blending = fxBlend(); beamMesh.material.color.copy(fxCol(w.color, 3)); beamMesh.material.opacity = rnd(.6, 1);
-      beamMesh.position.copy(from); beamMesh.lookAt(to); const wd = w.id === 'flame' ? .09 : w.id === 'tesla' ? .015 : .03; beamMesh.scale.set(wd * rnd(.7, 1.3), wd * rnd(.7, 1.3), from.distanceTo(to));
-      beamMesh.visible = true;
-      if (Math.random() < .3) burst(to, w.color, 4, 1.5, .1, 300);
-    } else if (beamMesh) beamMesh.visible = false;
+    // 지속 무기: 화염 / 냉기 / 번개
+    updateSpecial(dt, now);
     // 상대 머리 위 무기
     for (const [id, t] of tags) {
       const age = now - t.seen;
@@ -792,7 +785,149 @@ const View3D = {
     } else if (PLAIN) renderer.render(scene, camera); else composer.render();
   },
 };
-let beamColor = null;
+let beamColor = null, beamTo = 0;
+// ---------- 입자 효과 (불길, 냉기 김) ----------
+const P_VS = 'attribute float aSize;attribute vec4 aCol;uniform float uScale;varying vec4 vCol;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=min(aSize*projectionMatrix[1][1]*uScale/max(.05,-mv.z),uScale*.9);vCol=aCol;vCol.a*=smoothstep(.12,.45,-mv.z);}'; // 눈앞에 너무 가까운 입자는 흐리게
+const P_FS = 'uniform float uSoft;varying vec4 vCol;void main(){vec2 d=gl_PointCoord-.5;float r=length(d)*2.;if(r>1.)discard;float a=pow(1.-r,uSoft)*vCol.a;gl_FragColor=vec4(vCol.rgb,a);}';
+function makePool(n, soft) {
+  const g = new THREE.BufferGeometry(), pos = new Float32Array(n * 3), size = new Float32Array(n), col = new Float32Array(n * 4);
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSize', new THREE.BufferAttribute(size, 1)); g.setAttribute('aCol', new THREE.BufferAttribute(col, 4));
+  const m = new THREE.ShaderMaterial({ vertexShader: P_VS, fragmentShader: P_FS, uniforms: { uScale: { value: 400 }, uSoft: { value: soft } }, transparent: true, depthWrite: false });
+  const o = new THREE.Points(g, m); o.frustumCulled = false; scene.add(o);
+  return { o, g, pos, size, col, n, vel: new Float32Array(n * 3), age: new Float32Array(n).fill(1e9), life: new Float32Array(n), kind: new Uint8Array(n), seed: new Float32Array(n), d0: new Float32Array(n), next: 0 };
+}
+let flamePool = null, mistPool = null;
+const pv = new THREE.Vector3(), pd = new THREE.Vector3(), pu = new THREE.Vector3(), pr = new THREE.Vector3();
+function emit(P, count, from, dir, speed, spread, life, kind) {
+  pu.set(0, 1, 0); if (Math.abs(dir.y) > .95) pu.set(1, 0, 0); pr.crossVectors(dir, pu).normalize(); pu.crossVectors(pr, dir).normalize();
+  for (let c = 0; c < count; c++) {
+    const i = P.next; P.next = (P.next + 1) % P.n;
+    const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * spread, sp = speed * rnd(.8, 1.15);
+    pd.copy(dir).addScaledVector(pr, Math.cos(a) * rr).addScaledVector(pu, Math.sin(a) * rr).normalize();
+    P.pos.set([from.x + rnd(-.01, .01), from.y + rnd(-.01, .01), from.z + rnd(-.01, .01)], i * 3);
+    P.vel.set([pd.x * sp, pd.y * sp, pd.z * sp], i * 3);
+    P.age[i] = 0; P.life[i] = life * rnd(.75, 1.2); P.kind[i] = kind; P.seed[i] = Math.random();
+  }
+}
+// 불길 색: 흰 노랑 → 주황 → 빨강 → 연기
+function flameCol(t, out, xr) {
+  const k = xr ? 1 : 1.25;
+  if (t < .12) out.set(1 * k, .95 * k, .7 * k, .95);
+  else if (t < .4) { const u = (t - .12) / .28; out.set((1) * k, (.95 - .45 * u) * k, (.7 - .6 * u) * k, .9); }
+  else if (t < .7) { const u = (t - .4) / .3; out.set((1 - .25 * u) * (xr ? 1 : 1.4), (.5 - .35 * u) * (xr ? 1 : 1.2), .1 * (1 - u), .8 - .3 * u); }
+  else { const u = (t - .7) / .3; out.set(.18 - .05 * u, .14 - .04 * u, .12 - .03 * u, .45 * (1 - u)); }
+  return out;
+}
+const fc = new THREE.Vector4();
+function stepPool(P, dt, maxD, origin, dir) {
+  const xr = xrOn || PLAIN;
+  for (let i = 0; i < P.n; i++) {
+    let a = P.age[i]; if (a > P.life[i]) { P.size[i] = 0; P.col[i * 4 + 3] = 0; continue; }
+    a += dt; P.age[i] = a; const t = Math.min(1, a / P.life[i]), j = i * 3, kd = P.kind[i];
+    const drag = kd === 1 ? 1.8 : kd === 2 ? 1.2 : 1.1;
+    P.vel[j] *= 1 - drag * dt; P.vel[j + 1] *= 1 - drag * dt; P.vel[j + 2] *= 1 - drag * dt;
+    if (kd === 0) P.vel[j + 1] += 2.2 * dt; // 뜨거운 불은 위로
+    if (kd === 1) P.vel[j + 1] -= .5 * dt; // 찬 김은 아래로 깔려요
+    // 난류: 불길과 김이 일렁이게
+    const s = P.seed[i] * 50 + a * 7; P.vel[j] += Math.sin(s) * dt * (kd === 0 ? 2.5 : 1.2); P.vel[j + 2] += Math.cos(s * 1.3) * dt * (kd === 0 ? 2.5 : 1.2);
+    P.pos[j] += P.vel[j] * dt; P.pos[j + 1] += P.vel[j + 1] * dt; P.pos[j + 2] += P.vel[j + 2] * dt;
+    // 벽에 닿으면 퍼지며 멈춰요
+    if (maxD && origin) { pv.set(P.pos[j] - origin.x, P.pos[j + 1] - origin.y, P.pos[j + 2] - origin.z); if (pv.dot(dir) > maxD) { P.vel[j] *= .3; P.vel[j + 1] = P.vel[j + 1] * .3 + .4; P.vel[j + 2] *= .3; } }
+    if (kd === 0) { P.size[i] = .04 + .5 * Math.pow(t, .7); flameCol(t, fc, xr); fc.w *= .55; }
+    else if (kd === 1) { P.size[i] = .05 + 1.0 * Math.pow(t, .6); const al = .42 * Math.pow(1 - t, 1.3) * Math.min(1, t * 8); fc.set(.82, .93, 1, al); }
+    else if (kd === 2) { P.size[i] = .025; const tw = .5 + .5 * Math.sin(a * 40 + P.seed[i] * 9); fc.set(xr ? .95 : 1.8, xr ? .98 : 2.1, xr ? 1 : 2.6, (1 - t) * tw); } // 얼음 결정 반짝임
+    else if (kd === 4) { P.size[i] = .018 * (1 - t * .5); flameCol(t * .5, fc, xr); }
+    else { P.size[i] = .03 * (1 - t); fc.set(xr ? 1 : 2.4, xr ? .7 : 1.4, xr ? .3 : .5, 1 - t); } // 불똥
+    P.col.set([fc.x, fc.y, fc.z, fc.w], i * 4);
+  }
+  P.g.attributes.position.needsUpdate = P.g.attributes.aSize.needsUpdate = P.g.attributes.aCol.needsUpdate = true;
+  const sc = xrOn ? (renderer.xr.getBaseLayer?.()?.framebufferHeight || H) / 2 : renderer.getDrawingBufferSize(pv).y / 2;
+  P.o.material.uniforms.uScale.value = sc;
+  P.o.material.blending = THREE.NormalBlending;
+}
+// ---------- 번개 (테슬라) ----------
+const BOLT_MAX = 6 * 33;
+let boltMesh = null, boltGlow = null, boltT = 0, boltPaths = [];
+function boltPath(a, b, rough, depth) {
+  let pts = [a.clone(), b.clone()];
+  for (let d = 0; d < depth; d++) {
+    const n = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i], p1 = pts[i + 1], len = p0.distanceTo(p1), m = p0.clone().lerp(p1, .5);
+      m.add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(len * rough));
+      n.push(p0, m);
+    }
+    n.push(pts[pts.length - 1]); pts = n;
+  }
+  return pts;
+}
+function ribbonGeo(n) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(n * 6), 1)); return g; }
+function fillRibbon(g, paths, width) {
+  const pos = g.attributes.position.array, idx = g.index.array, cam = camera.getWorldPosition(pv.clone());
+  let v = 0, k = 0;
+  for (const path of paths) {
+    const w0 = width * (path.w || 1);
+    for (let i = 0; i < path.length; i++) {
+      const p = path[i], q = path[Math.min(i + 1, path.length - 1)], o = path[Math.max(i - 1, 0)];
+      pd.subVectors(q, o).normalize(); pu.subVectors(cam, p).normalize(); pr.crossVectors(pd, pu).normalize().multiplyScalar(w0 * (1 - .5 * i / path.length));
+      if (v + 2 > pos.length / 3) break;
+      pos.set([p.x + pr.x, p.y + pr.y, p.z + pr.z, p.x - pr.x, p.y - pr.y, p.z - pr.z], v * 3);
+      if (i < path.length - 1) idx.set([v, v + 1, v + 2, v + 1, v + 3, v + 2], k), k += 6;
+      v += 2;
+    }
+  }
+  g.setDrawRange(0, k); g.attributes.position.needsUpdate = true; g.index.needsUpdate = true;
+}
+function updateSpecial(dt, now) {
+  const w = beamOn && held ? beamColor : null, id = held?.userData.w?.id;
+  const from = held ? muzzleWorld(new THREE.Vector3()) : null, dir = held ? new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion) : null;
+  const wall = xrOn ? View3D.depthIn(.47, .47, .53, .53) : null;
+  if (id === 'flame' || flamePool) {
+    flamePool ||= makePool(700, 1.3);
+    if (w?.id === 'flame') {
+      const n = Math.round(rnd(.8, 1.2) * 420 * dt);
+      emit(flamePool, n, from, dir, 10.5, .085, .62, 0);
+      if (Math.random() < .25) emit(flamePool, 1, from, dir, 9, .12, .5, 3);
+      const end = beamTo || wall; if (end && Math.random() < .5) emit(flamePool, 1, aimPoint(Math.min(end, w.range), new THREE.Vector3()), new THREE.Vector3(0, 1, 0), 1.5, .6, .5, 3); // 맞은 곳 불똥
+    } else if (id === 'flame' && Math.random() < dt * 25) emit(flamePool, 1, from, dir, .25, .3, .25, 4); // 점화 불씨 (작은 불꽃)
+    stepPool(flamePool, dt, wall, from, dir);
+  }
+  if (id === 'freeze' || mistPool) {
+    mistPool ||= makePool(600, 1.6);
+    if (w?.id === 'freeze') {
+      emit(mistPool, Math.round(260 * dt + Math.random()), from, dir, 8.5, .07, 1.5, 1);
+      if (Math.random() < .7) emit(mistPool, 2, from, dir, 8, .12, 1.1, 2);
+      const end = beamTo || wall; if (end) emit(mistPool, Math.random() < .5 ? 2 : 1, aimPoint(Math.min(end, w.range), new THREE.Vector3()), dir.clone().negate(), 1.2, 1.2, 1.2, Math.random() < .5 ? 1 : 2); // 닿은 곳에 서리
+    } else if (id === 'freeze' && Math.random() < dt * 8) emit(mistPool, 1, from, new THREE.Vector3(0, -1, 0), .15, .5, 1.2, 1); // 총구에서 흘러내리는 냉기
+    stepPool(mistPool, dt, wall, from, dir);
+  }
+  // 번개
+  if (w?.id === 'tesla') {
+    if (!boltMesh) {
+      boltMesh = new THREE.Mesh(ribbonGeo(BOLT_MAX), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      boltGlow = new THREE.Mesh(ribbonGeo(BOLT_MAX), new THREE.MeshBasicMaterial({ color: 0xb44dff, transparent: true, opacity: .45, depthWrite: false, side: THREE.DoubleSide }));
+      boltMesh.frustumCulled = boltGlow.frustumCulled = false; boltMesh.renderOrder = 12; boltGlow.renderOrder = 11; scene.add(boltGlow); scene.add(boltMesh);
+    }
+    if (now - boltT > 45) { // 번개 모양을 계속 새로 만들어 지직거려요
+      boltT = now;
+      const end = Math.min(beamTo || wall || w.range, w.range), to = aimPoint(end, new THREE.Vector3());
+      if (!beamTo) to.add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(end * .06));
+      boltPaths = [];
+      const main = boltPath(from, to, .13, 5); main.w = 1; boltPaths.push(main);
+      if (Math.random() < .6) { const p2 = boltPath(from, to, .16, 4); p2.w = .5; boltPaths.push(p2); }
+      for (let b = 0; b < 3; b++) { const s0 = main[Math.floor(rnd(8, main.length - 4))], e = s0.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(Math.min(1.2, end * .08))); const br = boltPath(s0, e, .25, 3); br.w = .4; boltPaths.push(br); }
+      if ((beamTo || wall) && Math.random() < .5) burst(to, '#c77dff', 6, 2.5, .03, 220); // 맞은 곳 전기 불꽃
+    }
+    const xr = xrOn || PLAIN;
+    boltMesh.material.color.setRGB(xr ? .95 : 1.6, xr ? .88 : 1.4, xr ? 1 : 2); boltGlow.material.color.setRGB(xr ? .7 : 1, xr ? .3 : .35, xr ? 1 : 1.6);
+    boltMesh.material.opacity = rnd(.75, 1); boltGlow.material.opacity = rnd(.3, .55);
+    fillRibbon(boltMesh.geometry, boltPaths, .0045); fillRibbon(boltGlow.geometry, boltPaths, .02);
+    boltMesh.visible = boltGlow.visible = true;
+  } else if (boltMesh) {
+    boltMesh.visible = boltGlow.visible = false;
+    if (id === 'tesla' && Math.random() < dt * 3 && from) { const s0 = from.clone(), e = s0.clone().add(new THREE.Vector3(rnd(-.06, .06), rnd(-.06, .06), rnd(-.06, .06))); boltPaths = [boltPath(s0, e, .4, 3)]; boltPaths[0].w = .5; fillRibbon(boltMesh.geometry, boltPaths, .002); fillRibbon(boltGlow.geometry, boltPaths, .008); boltMesh.visible = boltGlow.visible = true; } // 코일에서 튀는 작은 전기
+  }
+}
 
 // ---------- 첫 화면 3D 쇼케이스와 무기 사진 ----------
 const aux = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });

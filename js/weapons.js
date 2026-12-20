@@ -29,9 +29,9 @@ const WEAPONS = [
   { id: 'disc', name: '부메랑 디스크', cat: '투척', fire: 'throw', dmg: 30, rate: 60, mag: 1, reload: 900, range: 14, spread: .05, speed: 12, color: '#3dffc5', desc: '던지면 돌아오는 빛의 원반. 재장전이 짧아요.' },
   { id: 'bow', name: '에너지 활', cat: '활', fire: 'charge', charge: 800, dmg: 50, mag: 1, reload: 400, range: 40, spread: .01, color: '#a6ff5a', desc: '0.8초 당겼다가 놓으면 발사.' },
   { id: 'xbow', name: '광자 석궁', cat: '활', fire: 'semi', dmg: 38, rate: 80, mag: 1, reload: 1100, range: 35, spread: .01, color: '#d0ff7a', desc: '충전 없이 바로 쏘는 한 발 석궁.' },
-  { id: 'flame', name: '플레어 방사기', cat: '특수', fire: 'beam', dps: 40, mag: 100, drain: 25, reload: 2500, range: 6, spread: .07, status: 'burn', color: '#ff7a1a', desc: '짧은 거리 지속 광선. 맞은 상대가 3초간 불타요.' },
-  { id: 'freeze', name: '프리즈 빔', cat: '특수', fire: 'beam', dps: 18, mag: 100, drain: 20, reload: 2500, range: 12, spread: .04, status: 'freeze', color: '#8fe8ff', desc: '맞은 상대의 연사와 재장전이 3초간 느려져요.' },
-  { id: 'tesla', name: '테슬라 코일', cat: '특수', fire: 'beam', dps: 30, mag: 100, drain: 30, reload: 2200, range: 10, spread: .06, color: '#c9a6ff', desc: '번개처럼 튀는 지속 전격.' },
+  { id: 'flame', name: '화염 방사기', cat: '특수', fire: 'beam', dps: 40, mag: 100, drain: 25, reload: 2500, range: 6, spread: .07, status: 'burn', color: '#ff7a1a', desc: '6m까지 뿜는 진짜 불길. 맞은 상대가 3초간 불타요.' },
+  { id: 'freeze', name: '프리즈 빔', cat: '특수', fire: 'beam', dps: 18, mag: 100, drain: 20, reload: 2500, range: 12, spread: .04, status: 'freeze', color: '#8fe8ff', desc: '차가운 냉기를 뿜어요. 맞은 상대가 얼어붙어 3초간 느려져요.' },
+  { id: 'tesla', name: '테슬라 코일', cat: '특수', fire: 'beam', dps: 30, mag: 100, drain: 30, reload: 2200, range: 10, spread: .06, color: '#c9a6ff', desc: '보라색 번개가 가까운 상대에게 튀어요.' },
 ];
 
 const WMAP = Object.fromEntries(WEAPONS.map(w => [w.id, w]));
