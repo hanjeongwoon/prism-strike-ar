@@ -695,7 +695,8 @@ const Game = {
   },
   vmap() { const vw = this.srcW || video.videoWidth || W, vh = this.srcH || video.videoHeight || H, z = V3()?.zoom || 1, s0 = Math.max(W / vw, H / vh), s = s0 * z; return { s, ox: W / 2 - vw * s / 2, oy: H / 2 - vh * s / 2, vh }; },
   aimPerson(w) {
-    const m = this.vmap(), cx = W / 2, cy = H / 2, tol = this.aimTol(w, 6);
+    const tp = w.fire === 'melee' ? V3()?.tipScreen?.() : null;
+    const m = this.vmap(), cx = tp ? tp.x : W / 2, cy = tp ? tp.y : H / 2, tol = this.aimTol(w, 6);
     let best = null;
     for (const p of this.persons) {
       if (now() - p.t > 600) continue;
@@ -836,13 +837,14 @@ const Game = {
   aimDrone(w) {
     // 근접무기는 조준점에 딱 맞추지 않아도 화면 가운데 넓은 범위 안이면 베어져요
     const melee = w.fire === 'melee', v3 = V3();
-    let best = null; const tol = melee ? Math.min(W, H) * .3 : this.aimTol(w, 4);
+    let best = null; const tol = melee ? Math.min(W, H) * .2 : this.aimTol(w, 4);
+    const tp = melee && v3?.tipScreen ? v3.tipScreen() : null, ax = tp ? tp.x : W / 2, ay = tp ? tp.y : H / 2; // 근접무기는 무기 끝 위치로 맞춰요
     for (const d of this.drones) {
       if (d.dead) continue;
       const p = this.proj(d.yaw, d.pitch, d.dist, d.size);
       if (!p.vis) continue;
       const dist = v3?.distTo ? v3.distTo(d.yaw, d.pitch, d.dist) : d.dist; // AR에서는 걸어서 다가간 실제 거리
-      if (Math.hypot(p.x - W / 2, p.y - H / 2) <= p.r + tol && (!best || dist < best.dist)) best = { d, dist, p };
+      if (Math.hypot(p.x - ax, p.y - ay) <= p.r + tol && (!best || dist < best.dist)) best = { d, dist, p };
     }
     return best;
   },
@@ -954,9 +956,11 @@ const Game = {
     if (w.falloff && tg) dmg = Math.round(dmg * (1 - clamp(tg.dist / w.range, 0, 1) * .6));
     const v = V3();
     // 장애물: AR 깊이 측정으로 조준점 바로 앞에 벽·물건이 있으면 막혀요 (던진 무기는 거기서 부딪혀요)
-    const wall = this.blocked(inRange ? tg.dist : w.fire === 'throw' ? Math.min(w.range, 12) : 40);
-    const surf = w.fire === 'throw' && V3w()?.xr ? V3w().surfaceD?.() : null; // 아무도 안 맞으면 실제 벽·바닥까지만 날아가요
-    const reachD = wall || (inRange ? tg.dist : w.fire === 'throw' ? (surf ? clamp(surf, .8, w.range) : Math.min(w.range, w.id === 'disc' ? 8 : 12)) : 40);
+    // 드론은 가상 물체라 실제 벽 뒤에 떠 있을 수 있어요: 드론을 맞힐 때는 장애물 판정을 하지 않아요 (실제 사람과의 대전에서만)
+    const wall = inRange && this.kind === 'solo' ? 0 : this.blocked(inRange ? tg.dist : w.fire === 'throw' ? Math.min(w.range, 12) : 40);
+    const si = w.fire === 'throw' && V3w()?.xr ? V3w().surfaceInfo?.() : null, surf = si?.d; // 아무도 안 맞으면 실제 벽·바닥까지만 날아가요
+    if (si && w.id === 'disc') this.float(surf ? `거리 ${surf.toFixed(1)}m · ${si.src}` : `거리 모름 · ${si.src}`, '#3dffc5');
+    const reachD = wall || (inRange ? tg.dist : w.fire === 'throw' ? (surf ? clamp(surf, .8, w.range) : Math.min(w.range, w.id === 'disc' ? 4 : 8)) : 40);
     if (v) { if (w.fire === 'melee') v.melee(w, this.swingDir); else if (w.fire === 'throw') v.throwIt(w, reachD, reachD / w.speed * 1000); else v.fire(w, reachD); }
     if (w.id === 'disc') { const outMs = Math.max(250, reachD / w.speed * 1000); s.reloadEnd = now() + outMs * 2.1 + 120; } // 원반이 돌아와야 다시 던져요
     else if (v) { } // 3D 화면에서는 3D 총알만 (2D 선이 화면 구석에서 따로 나가지 않게)
@@ -1088,6 +1092,7 @@ const Game = {
         const ck = clamp(this.chargeK || 0, 0, 1); glowLine('#34d1ff', 3, () => ctx.arc(cx, cy, R * .5, -Math.PI / 2, -Math.PI / 2 + ck * Math.PI * 2));
         glowLine('#b4f0ff', 1.5, () => ctx.arc(cx, cy, T, 0, 7)); glowDot(cx, cy, 1.6, '#b4f0ff');
       }
+      if (V3w()?.xr) { const md = V3w().scopeMode; ctx.font = '700 12px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fffc'; ctx.fillText(`확대 방식: ${({ test: '자동', copy: '복사', direct: '직접', off: '끔' })[md] || md} · 화면 두 번 탭하면 바꿔요`, cx, cy + R + 22); }
     } else if (id === 'scout' || id === 'xbow') {
       const R = m * (id === 'xbow' ? .3 : .34); mask(R, .92);
       ctx.strokeStyle = '#111'; ctx.lineWidth = 10; ctx.beginPath(); ctx.arc(cx, cy, R + 4, 0, 7); ctx.stroke();
@@ -1313,6 +1318,13 @@ $('#b-boss').onclick = () => { if (!Game.live) return; if (Game.drones.some(d =>
   pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
 }
 $('#b-device').onclick = () => Game.useDevice();
+{ // 스코프로 볼 때 화면을 두 번 탭하면 확대 방식을 바꿔요 (휴대폰마다 되는 방식이 달라요)
+  let lastTap = 0;
+  $('#s-game').addEventListener('pointerdown', e => {
+    if (e.target.closest('button,#pad,.card') || !Game.ads || !V3w()?.xr || !SIGHT_KIND[sightOf(Game.cur()?.w)]) return;
+    const t = now(); if (t - lastTap < 350) { const md = V3w().cycleScope(); toast('확대 방식: ' + ({ copy: '복사', direct: '직접', off: '끔(확대 없이 보기)' })[md], 1800); lastTap = 0; } else lastTap = t;
+  });
+}
 $('#b-aim').onclick = () => Game.setAds(!Game.ads);
 $('#b-quit').onclick = () => {
   modal(`<h3 style="margin-top:0">경기에서 나갈까요?</h3><p class="hint">${S.solo ? '이번 기록은 저장되지 않아요.' : Net.isHost ? '방장이 나가면 방이 닫혀요.' : '다시 들어올 수 없어요.'}</p><button id="q-yes" class="pri wide">나가기</button><button id="q-no" class="wide">계속하기</button>`);

@@ -265,16 +265,16 @@ function buildWeapon(w) {
       const G2b = glow(c, 2.2);
       const blade = (len, rad) => { const b = new THREE.Group(); b.add(mesh(cyl(.02, .022, .22), M.light, 0, 0, 0)); b.add(mesh(cyl(.024, .024, .03), M.dark, 0, .1, 0)); const bl = mesh(cyl(rad, rad, len, 12), G2b, 0, .11 + len / 2, 0); bl.name = 'blade'; b.add(bl); b.add(mesh(cyl(rad * 2.2, rad * 2.2, len, 12), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .25, depthWrite: false }), 0, .11 + len / 2, 0)); return b; };
       if (w.id === 'saber' || w.id === 'twin') {
-        const b = blade(.62, .009); b.rotation.set(-.75, 0, .4); g.add(b);
+        const b = blade(.62, .009); b.rotation.set(-.75, 0, .4); g.add(b); const tp = new THREE.Object3D(); tp.position.set(0, .73, 0); b.add(tp); g.userData.tip = tp;
         if (w.id === 'twin') { const b2 = blade(.55, .009); b2.rotation.set(-.9, 0, -.25); b2.position.x = -.4; b2.name = 'left'; g.add(b2); }
-      } else if (w.id === 'spear') { const s = new THREE.Group(); s.add(mesh(cyl(.014, .014, 1.1), M.light, 0, 0, 0)); s.add(mesh(new THREE.ConeGeometry(.035, .22, 4), G2, 0, .66, 0)); s.rotation.set(-1.25, 0, .1); s.position.z = -.1; g.add(s); }
+      } else if (w.id === 'spear') { const s = new THREE.Group(); s.add(mesh(cyl(.014, .014, 1.1), M.light, 0, 0, 0)); s.add(mesh(new THREE.ConeGeometry(.035, .22, 4), G2, 0, .66, 0)); s.rotation.set(-1.25, 0, .1); s.position.z = -.1; g.add(s); const tp = new THREE.Object3D(); tp.position.set(0, .77, 0); s.add(tp); g.userData.tip = tp; }
       else if (w.id === 'hammer') { const s = new THREE.Group(); s.add(mesh(cyl(.018, .018, .6), M.light, 0, 0, 0)); s.add(mesh(RB(.24, .13, .13, .02), M.gun, 0, .32, 0)); s.add(mesh(RB(.25, .03, .135, .01), G2, 0, .32, 0)); s.rotation.set(-.5, 0, .35); g.add(s); }
       else { // 채찍
         // 손잡이만 무기에 붙이고, 끈은 공간에서 물리(밧줄 시뮬레이션)로 움직여요
         const s = new THREE.Group(); s.add(mesh(cyl(.02, .024, .24), M.grip, 0, 0, 0)); s.add(mesh(cyl(.026, .026, .025), M.dark, 0, .12, 0)); s.add(mesh(cyl(.012, .02, .06), G2, 0, .15, 0));
         const anchor = new THREE.Object3D(); anchor.position.set(0, .18, 0); s.add(anchor);
         s.rotation.set(-.8, 0, .3); g.add(s);
-        g.userData.whip = { anchor, s, color: c };
+        g.userData.whip = { anchor, s, color: c }; g.userData.tip = anchor;
       }
       muzzle.position.set(0, .2, -.5); break;
     }
@@ -323,6 +323,7 @@ function buildWeapon(w) {
     }
   }
   g.userData = { ...g.userData, muzzle, w }; addReloadRig(g, w, .5, .1, .07);
+  if (g.userData.tip) { g.updateMatrixWorld(true); const v = g.userData.tip.getWorldPosition(new THREE.Vector3()); g.userData.tipLen = v.length(); g.userData.tipDir = v.normalize(); } // 손잡이→끝 방향
   return g;
 }
 function throwModel(w) {
@@ -493,7 +494,7 @@ function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camer
 // ---------- AR 스코프 확대: 휴대폰 카메라 영상(camera-access)과 3D를 배율만큼 키워 스코프 원 안에 그려요 ----------
 const SCOPE_R = { scope: .46, rail: .46, acog: .34, xbow: .3 };
 const camTex = new THREE.Texture();
-let xrBinding = null, scopeRT = null, camRT = null, scopeErr = '', scopeMode = 'test';
+let xrBinding = null, scopeRT = null, camRT = null, scopeErr = '', scopeMode = (() => { try { return localStorage.getItem('przm.scope') || 'test'; } catch { return 'test'; } })();
 // 카메라 영상이 안 오는 프레임이 있어서, 받을 때마다 복사해 두고 그 복사본을 써요 (깜빡임 방지)
 const copyMat = new THREE.ShaderMaterial({ uniforms: { src: { value: camTex } }, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D src;varying vec2 vUv;void main(){gl_FragColor=vec4(texture2D(src,vUv).rgb,1.);}', depthTest: false, depthWrite: false });
 const copyScene = new THREE.Scene(); { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat); q.frustumCulled = false; copyScene.add(q); }
@@ -560,6 +561,7 @@ function depthXR(info) {
   depthT = performance.now();
 }
 function scopeXR(info) {
+  if (scopeMode === 'off') return; // 확대 끔: 그냥 카메라 화면
   if (!info?.view?.camera) { scopeErr = '이 휴대폰은 AR 확대 미지원'; return; }
   const view = info.view, glTex = info.glTex;
   const target = renderer.getRenderTarget(), vw = view.camera.width, vh = view.camera.height;
@@ -703,6 +705,9 @@ const View3D = {
   xrErr: '',
   get xr() { return xrOn; },
   get scopeErr() { return scopeErr; },
+  get scopeMode() { return scopeMode; },
+  // 확대 화면이 까맣게 나오는 휴대폰을 위해 방식을 손으로 바꿔요: 복사 → 직접 → 확대 끔
+  cycleScope() { scopeMode = { test: 'direct', copy: 'direct', direct: 'off', off: 'copy' }[scopeMode] || 'copy'; if (camRT) camRT.n = 0; try { localStorage.setItem('przm.scope', scopeMode); } catch { } return scopeMode; },
   grabOn: false,
   get grab() { return grabT && performance.now() - grabT < 400 ? grabCanvas : null; },
   get grabOk() { return grabOk; },
@@ -715,6 +720,14 @@ const View3D = {
     if (v.length < 2) return null;
     v.sort((a, b) => a - b); return v[Math.floor(v.length * .35)]; // 가까운 쪽(사람) 위주
   },
+  // 근접무기 끝(채찍은 끈 끝)의 화면 위치
+  tipScreen() {
+    if (!held?.userData.tip) return null;
+    const v = rope?.init ? rope.p[WHIP_N - 1].clone() : held.userData.tip.getWorldPosition(new THREE.Vector3());
+    camera.updateMatrixWorld(); v.project(camera); if (v.z > 1) return null;
+    return { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H };
+  },
+  surfaceInfo() { const d = View3D.depthIn(.46, .46, .54, .54); if (d) return { d, src: '깊이 센서' }; if (hitSrc && performance.now() - hitT < 400) return { d: hitD, src: '벽 감지' }; return { d: null, src: depthOn ? '깊이 센서 대기' : hitSrc ? '벽 찾는 중' : '센서 없음' }; },
   // 화면 가운데 실제 표면까지 거리(m): 깊이 지도 → 히트 테스트 순서. 모르면 null
   surfaceD() { const d = View3D.depthIn(.46, .46, .54, .54); if (d) return d; return hitSrc && performance.now() - hitT < 400 ? hitD : null; },
   endXR() { if (xrSession) try { xrSession.end(); } catch { } },
@@ -869,9 +882,18 @@ const View3D = {
         padVX += (((padOn ? padX : 0) - padSX) * sk - padVX * sc) * hdt; padSX += padVX * hdt;
         padVY += (((padOn ? padY : 0) - padSY) * sk - padVY * sc) * hdt; padSY += padVY * hdt;
         const X = Math.max(-1.3, Math.min(1.3, padSX)), Y = Math.max(-1.3, Math.min(1.3, padSY)), s = padOn ? 0 : Math.sin(swing * Math.PI);
-        const wk = held.userData.whip ? 1.7 : 1; // 채찍은 손목을 더 크게 꺾어 끈에 힘을 실어요
-        held.rotation.set(-.12 - Y * .95 * wk - Math.abs(X) * .25 - s * .9, X * .5 * wk + swingDir * s * .6, -X * .7 * wk + swingDir * s * .5);
-        held.position.x += -X * .03 - .05 - swingDir * s * .12; held.position.y += -Y * .06 - .02;
+        // 무기 끝이 컨트롤러가 가리키는 곳을 따라가요: 손은 화면 오른쪽 아래, 끝은 컨트롤러 위치에 해당하는 화면 지점
+        const ud = held.userData, whip = !!ud.whip;
+        if (ud.tipDir) {
+          // 컨트롤러 위치 → 화면의 한 점. 무기 끝이 그 점 위로 오도록 손목 방향을 정해요
+          const L = ud.tipLen * held.scale.x, th = Math.tan(camera.fov * D2R / 2), sx = X * .85, sy = -Y * .85 + (whip ? .25 : .2);
+          const grip = tmpV.set(.06 + X * .02, -.16 - Y * .01, -.3);
+          const zt = -(.3 + L * .75), T = tmpV2.set(sx * th * camera.aspect * -zt, sy * th * -zt, zt);
+          held.position.copy(grip); held.quaternion.setFromUnitVectors(ud.tipDir, T.sub(grip).normalize());
+        } else {
+          held.rotation.set(-.12 - Y * .95 - s * .9, X * .5 + swingDir * s * .6, -X * .7 + swingDir * s * .5);
+          held.position.x += -X * .03 - .05 - swingDir * s * .12; held.position.y += -Y * .06 - .02;
+        }
       }
       if (adsK > .001 && !melee && w.fire !== 'beam' && w.id !== 'minigun') { // 조준 (화염·냉기·번개·미니건은 허리 높이 그대로): 총을 화면 가운데로 올려 눈높이에 맞춰요
         const tx = 0, ty = -.093 + bob * .3 - rk * .1, tz = -.3 + kick * .025;
