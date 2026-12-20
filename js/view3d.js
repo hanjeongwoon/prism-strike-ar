@@ -943,13 +943,10 @@ const View3D = {
         const dir = new THREE.Vector3(0, 1, 0).transformDirection(wp.s.matrixWorld); // 손잡이가 가리키는 방향
         if (!R.init) { for (let i = 0; i < WHIP_N; i++) { const v = a.clone().addScaledVector(dir, i * WHIP_L * .3).add(new THREE.Vector3(0, -i * WHIP_L * .9, 0)); R.p[i] = v; R.q[i] = v.clone(); } R.init = true; }
         // 위치 기반 물리(Verlet): 손잡이만 끈을 끌고, 가만히 있으면 중력으로 늘어져 멈춰요
-        // 팔 휘두르기: 컨트롤러를 미는 속도를 끈에 힘으로 실어요. 손잡이에서 멀수록(끝으로 갈수록) 크게 움직여요
-        { camera.updateMatrixWorld(); const rx = tmpV.set(1, 0, 0).transformDirection(camera.matrixWorld).clone(), uy = tmpV2.set(0, 1, 0).transformDirection(camera.matrixWorld).clone(), fz = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
-          const fd = Math.min(dt, .033), sp = Math.hypot(padVX, padVY), gain = 1.1;
-          for (let i = 2; i < WHIP_N; i++) { const k = Math.pow(i / (WHIP_N - 1), 1.3) * gain * fd; R.p[i].addScaledVector(rx, padVX * k).addScaledVector(uy, -padVY * k).addScaledVector(fz, sp * k * .35); } }
-        const sub = 4, h = Math.min(dt, .033) / sub, grav = -9.8 * h * h, damp = .99;
+        const sub = 4, h = Math.min(dt, .033) / sub, grav = -9.8 * h * h, damp = .985;
         for (let st = 0; st < sub; st++) {
-          for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i], vx = (p.x - q.x) * damp, vy = (p.y - q.y) * damp, vz = (p.z - q.z) * damp; q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
+          const vmax = 30 * h; // 한 마디가 한 번에 너무 멀리 튀지 않게 (초속 30m 제한)
+          for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i]; let vx = (p.x - q.x) * damp, vy = (p.y - q.y) * damp, vz = (p.z - q.z) * damp; const vl = Math.hypot(vx, vy, vz); if (vl > vmax) { const k = vmax / vl; vx *= k; vy *= k; vz *= k; } q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
           R.p[0].copy(a); R.q[0].copy(a);
           for (let it = 0; it < 10; it++) {
             R.p[1].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L), .8); // 손잡이에 붙은 첫 마디는 손잡이 방향 그대로
