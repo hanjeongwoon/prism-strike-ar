@@ -346,13 +346,13 @@ const ballGeo = new THREE.SphereGeometry(1, 12, 8);
 function shootArrow(w, dist) {
   bowShotT = performance.now(); kick = w.id === 'xbow' ? .6 : .15;
   camera.updateMatrixWorld();
-  const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()), from = aimPoint(.5, new THREE.Vector3()).lerp(muzzleWorld(new THREE.Vector3()), .5);
+  const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3());
+  const nocked = held?.userData.bow?.arrow, from = nocked ? nocked.localToWorld(new THREE.Vector3(0, 0, -.3)) : aimPoint(.5, new THREE.Vector3()).lerp(muzzleWorld(new THREE.Vector3()), .5); // 활에 걸려 있던 바로 그 자리에서 출발
   const a = new THREE.Group();
   a.add(mesh(cyl(.004, .004, .62, 8), new THREE.MeshBasicMaterial({ color: 0xdfe8ee }), 0, 0, -.31, Math.PI / 2));
   a.add(mesh(new THREE.ConeGeometry(.012, .05, 8), new THREE.MeshBasicMaterial({ color: fxCol(w.color, 3) }), 0, 0, -.64, -Math.PI / 2));
   scene.add(a);
   const d = from.distanceTo(to), life = Math.max(180, d / 45 * 1000), drop = Math.min(.6, d * .012), p = new THREE.Vector3(), q = new THREE.Vector3();
-  tracer(from, to, w.color, .006, 45);
   fx.push({ o: a, t: performance.now(), life, upd(k) {
     p.lerpVectors(from, to, k); p.y += Math.sin(k * Math.PI) * drop * .5 - k * k * drop * .2;
     q.lerpVectors(from, to, Math.min(1, k + .02)); q.y += Math.sin(Math.min(1, k + .02) * Math.PI) * drop * .5 - (k + .02) ** 2 * drop * .2;
@@ -681,7 +681,7 @@ const View3D = {
       held.visible = !(adsK > .85 && (adsKind === 'scope' || adsKind === 'rail' || adsKind === 'acog'));
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
       held.children.forEach(ch => { if (ch.name === 'coil') ch.material.color.setScalar(1 + chargeK * 5); });
-      const ar = held.getObjectByName('arrow'); if (ar) ar.position.z = -.25 + chargeK * .12;
+      const ar = held.getObjectByName('arrow'); if (ar) { ar.position.z = -.25 + chargeK * .12; ar.visible = now - bowShotT > 450; }
       const bw = held.userData.bow;
       if (bw) { // 활: 당긴 정도(k)만큼 날개가 휘고 시위가 화살 끝을 잡고 뒤로
         const since = now - bowShotT, rel = since < 380 ? Math.exp(-since / 70) * Math.cos(since / 22) : 0; // 놓은 뒤 시위 떨림
