@@ -373,7 +373,7 @@ function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camer
 // ---------- AR 스코프 확대: 휴대폰 카메라 영상(camera-access)과 3D를 배율만큼 키워 스코프 원 안에 그려요 ----------
 const SCOPE_R = { scope: .46, rail: .46, acog: .34 };
 const camTex = new THREE.Texture();
-let xrBinding = null, scopeRT = null, camRT = null, scopeErr = '';
+let xrBinding = null, scopeRT = null, camRT = null, scopeErr = '', scopeMode = 'test';
 // 카메라 영상이 안 오는 프레임이 있어서, 받을 때마다 복사해 두고 그 복사본을 써요 (깜빡임 방지)
 const copyMat = new THREE.ShaderMaterial({ uniforms: { src: { value: camTex } }, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D src;varying vec2 vUv;void main(){gl_FragColor=vec4(texture2D(src,vUv).rgb,1.);}', depthTest: false, depthWrite: false });
 const copyScene = new THREE.Scene(); { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat); q.frustumCulled = false; copyScene.add(q); }
@@ -405,14 +405,20 @@ function scopeXR() {
   const wasAuto = renderer.autoClear;
   renderer.xr.enabled = false;
   try {
-    if (glTex) {
-      const pr = renderer.properties.get(camTex); pr.__webglTexture = glTex; pr.__webglInit = true;
+    if (glTex) { const pr = renderer.properties.get(camTex); pr.__webglTexture = glTex; pr.__webglInit = true; }
+    if (glTex && scopeMode !== 'direct') {
       renderer.setRenderTarget(camRT); renderer.autoClear = true; renderer.render(copyScene, scopeCam); camRT.n++;
+      if (scopeMode === 'test' && camRT.n === 20) { // 복사본이 새까만지 한 번 검사해요 (휴대폰마다 달라요)
+        const px = new Uint8Array(4 * 9); let sum = 0;
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { renderer.readRenderTargetPixels(camRT, Math.floor(vw * (i + 1) / 4), Math.floor(vh * (j + 1) / 4), 1, 1, px); sum += px[0] + px[1] + px[2]; }
+        scopeMode = sum > 6 ? 'copy' : 'direct';
+      }
     }
-    if (!camRT.n) return; // 아직 카메라 영상을 한 번도 못 받았어요
+    const camSrc = scopeMode === 'direct' ? (glTex ? camTex : null) : camRT.n ? camRT.texture : null;
+    if (!camSrc) return;
     renderer.setRenderTarget(scopeRT); renderer.autoClear = true; renderer.render(scene, zc);
     renderer.setRenderTarget(target); renderer.autoClear = false;
-    scopeMat.uniforms.ov.value = scopeRT.texture; scopeMat.uniforms.cam.value = camRT.texture; scopeMat.uniforms.z.value = scopeZ;
+    scopeMat.uniforms.ov.value = scopeRT.texture; scopeMat.uniforms.cam.value = camSrc; scopeMat.uniforms.z.value = scopeZ;
     scopeMat.uniforms.asp.value.set(W / H, 1); scopeMat.uniforms.R.value = SCOPE_R[adsKind] * Math.min(W, H) / H;
     renderer.render(scopeScene, scopeCam);
     scopeErr = '';
