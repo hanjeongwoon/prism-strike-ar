@@ -20,7 +20,6 @@ const WEAPONS = [
   { id: 'minigun', name: '미니건', cat: '중화기', fire: 'auto', spin: 900, dmg: 6, rate: 1400, mag: 120, reload: 3500, range: 25, spread: .04, color: '#ff6b3d', desc: '0.9초 예열 후 무시무시하게 연사해요.' },
   { id: 'launcher', name: '플라즈마 런처', cat: '중화기', fire: 'throw', dmg: 60, rate: 50, mag: 2, reload: 2800, range: 30, spread: .05, speed: 15, color: '#ff4fd8', desc: '느리게 날아가는 플라즈마 구체. 맞으면 큰 피해.' },
   { id: 'saber', name: '광선검', cat: '근접', fire: 'melee', dmg: 40, rate: 110, range: 2.2, spread: .12, color: '#4fa3ff', desc: '상대에게 바짝 붙어서 베어요. 2m 안쪽.' },
-  { id: 'twin', name: '쌍광선검', cat: '근접', fire: 'melee', dmg: 24, rate: 200, range: 2, spread: .14, color: '#ff4f6d', desc: '양손 광선검. 빠른 연속 베기.' },
   { id: 'spear', name: '광선창', cat: '근접', fire: 'melee', dmg: 34, rate: 90, range: 3.2, spread: .08, color: '#5affd0', desc: '근접 무기 중 가장 긴 3m 찌르기.' },
   { id: 'hammer', name: '에너지 해머', cat: '근접', fire: 'melee', dmg: 70, rate: 45, range: 2, spread: .16, color: '#ffb13d', desc: '느리지만 한 방에 체력 70.' },
   { id: 'whip', name: '레이저 채찍', cat: '근접', fire: 'melee', dmg: 20, rate: 150, range: 4, spread: .1, color: '#e47aff', desc: '4m까지 닿는 채찍. 맞은 상대가 잠깐 느려져요.', status: 'freeze' },

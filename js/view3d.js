@@ -947,7 +947,7 @@ pedestal.add(mesh(cyl(1.1, 1.25, .1, 48), M.dark));
 const pedRing = mesh(new THREE.TorusGeometry(1.18, .02, 8, 64), glow(0xff5a47, 3), 0, .06, 0, Math.PI / 2); pedestal.add(pedRing);
 const hDust = (() => { const n = 260, g = new THREE.BufferGeometry(), p = new Float32Array(n * 3); for (let i = 0; i < n; i++) p.set([rnd(-12, 12), rnd(-1, 7), rnd(-14, 4)], i * 3); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); const m = new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(0x7fe0ff).multiplyScalar(2), size: .06, map: sparkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); hScene.add(m); return m; })();
 const hDrones = ['d', 'f', 't', 'd'].map((k, i) => { const d = { k, c: ['#ff5a47', '#ffd23d', '#e47aff', '#34d1ff'][i], size: k === 't' ? .7 : .5 }; const o = buildDrone(d); hScene.add(o); return o; });
-const SHOW = ['pulse', 'saber', 'sniper', 'shuriken', 'rail', 'hammer', 'burst', 'bow', 'minigun', 'twin', 'shotgun', 'spear'];
+const SHOW = ['pulse', 'saber', 'sniper', 'shuriken', 'rail', 'hammer', 'burst', 'bow', 'minigun', 'whip', 'shotgun', 'spear'];
 let showI = 0, showObj = null, showT = 0;
 function setShow(id) {
   if (showObj) hScene.remove(showObj);
