@@ -21,7 +21,6 @@ const WEAPONS = [
   { id: 'launcher', name: '플라즈마 런처', cat: '중화기', fire: 'throw', dmg: 60, rate: 50, mag: 2, reload: 2800, range: 30, spread: .05, speed: 15, color: '#ff4fd8', desc: '느리게 날아가는 플라즈마 구체. 맞으면 큰 피해.' },
   { id: 'saber', name: '광선검', cat: '근접', fire: 'melee', dmg: 40, rate: 110, range: 2.2, spread: .12, color: '#4fa3ff', desc: '상대에게 바짝 붙어서 베어요. 2m 안쪽.' },
   { id: 'spear', name: '광선창', cat: '근접', fire: 'melee', dmg: 34, rate: 90, range: 3.2, spread: .08, color: '#5affd0', desc: '근접 무기 중 가장 긴 3m 찌르기.' },
-  { id: 'hammer', name: '에너지 해머', cat: '근접', fire: 'melee', dmg: 70, rate: 45, range: 2, spread: .16, color: '#ffb13d', desc: '느리지만 한 방에 체력 70.' },
   { id: 'whip', name: '레이저 채찍', cat: '근접', fire: 'melee', dmg: 20, rate: 150, range: 4, spread: .1, color: '#e47aff', desc: '4m까지 닿는 채찍. 맞은 상대가 잠깐 느려져요.', status: 'freeze' },
   { id: 'shuriken', name: '표창', cat: '투척', fire: 'throw', dmg: 18, rate: 240, mag: 3, reload: 1200, range: 15, spread: .03, speed: 20, color: '#c8d0d4', desc: '세 개를 빠르게 던져요. 날아가는 시간이 있어요.' },
   { id: 'kunai', name: '쿠나이', cat: '투척', fire: 'throw', dmg: 28, rate: 140, mag: 4, reload: 1500, range: 18, spread: .02, speed: 25, color: '#9fb0b8', desc: '빠르고 정확한 투척 단검.' },

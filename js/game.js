@@ -1214,7 +1214,7 @@ $('#b-boss').onclick = () => { if (!Game.live) return; if (Game.drones.some(d =>
   const move = e => {
     if (e.pointerId !== id) return;
     let [x, y] = at(e); const t = now();
-    const l = Math.hypot(x, y); if (l < .12) { x = 0; y = 0; } // 가운데 작은 움직임은 무시
+    const l = Math.hypot(x, y), dz = .1; if (l < dz) { x = 0; y = 0; } else { const k = (l - dz) / (1 - dz) / l; x *= k; y *= k; } // 가운데 작은 떨림은 무시하되 끊김 없이
     knob.style.transform = `translate(${x * 120}%, ${y * 120}%)`;
     V3()?.pad(x, y, true, SENS[si][1]);
     hist.push([t, x, y]); while (hist.length && t - hist[0][0] > 120) hist.shift();

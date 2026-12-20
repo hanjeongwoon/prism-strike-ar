@@ -410,7 +410,7 @@ function bolt(from, to, color, width = .012, life = 120, parent = scene) {
 }
 
 // ---------- 상태 ----------
-let padX = 0, padY = 0, padOn = false, padSX = 0, padSY = 0;
+let padX = 0, padY = 0, padOn = false, padSX = 0, padSY = 0, padVX = 0, padVY = 0;
 let bowShotT = -1e9;
 let discOut = 0;
 // 채찍 끈: 점 18개를 막대 길이로 묶은 밧줄. 손잡이를 흔들면 끝이 늦게 따라와 휘청여요
@@ -649,7 +649,7 @@ const View3D = {
     if (big) bolt(from, to, w.color, .01, 160);
     flash(muzzleWorld(new THREE.Vector3()), w.color, big ? .035 : .022, 70);
   },
-  melee(w, dir) { swing = 1; swingDir = dir ? Math.sign(dir) || 1 : -swingDir; },
+  melee(w, dir) { if (!padOn) swing = 1; swingDir = dir ? Math.sign(dir) || 1 : -swingDir; }, // 컨트롤러를 쓰는 중엔 정해진 휘두르기 동작 없이 손 움직임만
   pad(x, y, on, sens = 1) { padX = x * sens; padY = y * sens; padOn = on; },
   throwIt(w, dist, ms) {
     if (w.id === 'disc') return throwDisc(w, dist, ms);
@@ -707,10 +707,14 @@ const View3D = {
       held.rotation.set(kick * .12 + rk * .28 + clack * .06, .04 - rk * .15, rk * .55);
       held.position.y += clack * .018; held.position.x -= rk * .03;
       if (melee) {
-        padSX += ((padOn ? padX : 0) - padSX) * Math.min(1, dt * 12); padSY += ((padOn ? padY : 0) - padSY) * Math.min(1, dt * 12);
-        const s = Math.sin(swing * Math.PI) * (padOn ? .55 : 1);
-        held.rotation.set(-s * .9 - padSY * .6, swingDir * s * .6 + padSX * .3, swingDir * s * .5 - padSX * (padSX > 0 ? 1.3 : .8));
-        held.position.x += -swingDir * s * .12 + padSX * .04 - .07 - Math.max(0, padSX) * .06; held.position.y += padSY * .05 - .02;
+        // 컨트롤러 위치를 그대로 무기 자세로: 스프링으로 부드럽게 따라가서 떨리지 않아요
+        const sk = 240, sc = 2 * Math.sqrt(sk), hdt = Math.min(dt, .04);
+        padVX += (((padOn ? padX : 0) - padSX) * sk - padVX * sc) * hdt; padSX += padVX * hdt;
+        padVY += (((padOn ? padY : 0) - padSY) * sk - padVY * sc) * hdt; padSY += padVY * hdt;
+        const X = Math.max(-1.3, Math.min(1.3, padSX)), Y = Math.max(-1.3, Math.min(1.3, padSY)), s = padOn ? 0 : Math.sin(swing * Math.PI);
+        const wk = held.userData.whip ? 1.7 : 1; // 채찍은 손목을 더 크게 꺾어 끈에 힘을 실어요
+        held.rotation.set(-.12 - Y * .85 * wk - Math.abs(X) * .25 - s * .9, X * .35 * wk + swingDir * s * .6, -X * .6 * wk + swingDir * s * .5);
+        held.position.x += -X * .03 - .05 - swingDir * s * .12; held.position.y += -Y * .06 - .02;
       }
       if (adsK > .001 && !melee) { // 조준: 총을 화면 가운데로 올려 눈높이에 맞춰요
         const tx = 0, ty = -.093 + bob * .3 - rk * .1, tz = -.3 + kick * .025;
@@ -747,12 +751,17 @@ const View3D = {
         const R = rope || ropeMake(wp.color), a = wp.anchor.getWorldPosition(new THREE.Vector3());
         const dir = new THREE.Vector3(0, 1, 0).transformDirection(wp.s.matrixWorld); // 손잡이가 가리키는 방향
         if (!R.init) { for (let i = 0; i < WHIP_N; i++) { const v = a.clone().addScaledVector(dir, i * WHIP_L * .3).add(new THREE.Vector3(0, -i * WHIP_L * .9, 0)); R.p[i] = v; R.q[i] = v.clone(); } R.init = true; }
-        const sub = 3, h = Math.min(dt, .033) / sub, grav = -6 * h * h;
+        const sub = 4, h = Math.min(dt, .033) / sub, grav = -2.2 * h * h;
         for (let st = 0; st < sub; st++) {
-          for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i], vx = (p.x - q.x) * .985, vy = (p.y - q.y) * .985, vz = (p.z - q.z) * .985; q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
+          for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i], vx = (p.x - q.x) * .992, vy = (p.y - q.y) * .992, vz = (p.z - q.z) * .992; q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
           R.p[0].copy(a); R.q[0].copy(a);
           // 손잡이 근처는 뻣뻣하게 손잡이 방향을 따라가요
-          R.p[1].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L), .6); R.p[2].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L * 2), .25);
+          R.p[1].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L), .7);
+          // 굽힘 강성: 각 마디가 앞 마디의 방향을 이어받아 손잡이 움직임이 끝까지 파도처럼 전달돼요
+          for (let i = 2; i < WHIP_N; i++) {
+            const k = .02 + .42 * Math.pow(1 - i / WHIP_N, 1.6), pd = tmpV2.subVectors(R.p[i - 1], R.p[i - 2]);
+            const l = pd.length() || 1e-6; R.p[i].lerp(tmpV.copy(R.p[i - 1]).addScaledVector(pd, WHIP_L / l), k);
+          }
           for (let it = 0; it < 8; it++) for (let i = 0; i < WHIP_N - 1; i++) {
             const p0 = R.p[i], p1 = R.p[i + 1], d = tmpV2.subVectors(p1, p0), len = d.length() || 1e-6, diff = (len - WHIP_L) / len;
             if (i === 0) p1.addScaledVector(d, -diff); else { p0.addScaledVector(d, diff * .5); p1.addScaledVector(d, -diff * .5); }
@@ -947,7 +956,7 @@ pedestal.add(mesh(cyl(1.1, 1.25, .1, 48), M.dark));
 const pedRing = mesh(new THREE.TorusGeometry(1.18, .02, 8, 64), glow(0xff5a47, 3), 0, .06, 0, Math.PI / 2); pedestal.add(pedRing);
 const hDust = (() => { const n = 260, g = new THREE.BufferGeometry(), p = new Float32Array(n * 3); for (let i = 0; i < n; i++) p.set([rnd(-12, 12), rnd(-1, 7), rnd(-14, 4)], i * 3); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); const m = new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(0x7fe0ff).multiplyScalar(2), size: .06, map: sparkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); hScene.add(m); return m; })();
 const hDrones = ['d', 'f', 't', 'd'].map((k, i) => { const d = { k, c: ['#ff5a47', '#ffd23d', '#e47aff', '#34d1ff'][i], size: k === 't' ? .7 : .5 }; const o = buildDrone(d); hScene.add(o); return o; });
-const SHOW = ['pulse', 'saber', 'sniper', 'shuriken', 'rail', 'hammer', 'burst', 'bow', 'minigun', 'whip', 'shotgun', 'spear'];
+const SHOW = ['pulse', 'saber', 'sniper', 'shuriken', 'rail', 'revolver', 'burst', 'bow', 'minigun', 'whip', 'shotgun', 'spear'];
 let showI = 0, showObj = null, showT = 0;
 function setShow(id) {
   if (showObj) hScene.remove(showObj);
