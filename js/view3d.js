@@ -163,15 +163,15 @@ function addReloadRig(g, w, len, h, wd) {
     const piv = new THREE.Group(), cz = -len * .31, cy = len * .093, r = len * .078, cl = len * .17;
     piv.position.set(0, cy - r * 1.1, cz); g.add(piv);
     const cylG = new THREE.Group(); cylG.position.set(0, r * 1.1, 0); piv.add(cylG);
-    const body = mesh(cyl(r, r, cl, 18), M.gun); body.rotation.x = Math.PI / 2; cylG.add(body);
+    const body = mesh(cyl(r * 1.16, r * 1.16, cl, 18), M.gun); body.rotation.x = Math.PI / 2; cylG.add(body);
     const bullets = [];
     for (let i = 0; i < 6; i++) {
       const a = i / 6 * Math.PI * 2 + Math.PI / 6;
-      const fl = mesh(RB(r * .32, r * .32, cl * .8, .002), M.dark, Math.cos(a) * r * .98, Math.sin(a) * r * .98, 0); fl.rotation.z = a; cylG.add(fl); // 홈
-      const b = mesh(cyl(r * .2, r * .2, cl * .06, 10), G, Math.cos(a - Math.PI / 6) * r * .55, Math.sin(a - Math.PI / 6) * r * .55, cl / 2 + .001); b.rotation.x = Math.PI / 2; cylG.add(b); bullets.push(b); // 뒤에서 보이는 탄
+      const fl = mesh(RB(r * .32, r * .32, cl * .8, .002), M.dark, Math.cos(a) * r * 1.12, Math.sin(a) * r * 1.12, 0); fl.rotation.z = a; cylG.add(fl); // 홈
+      const b = mesh(cyl(r * .2, r * .2, cl * .06, 10), G.clone(), Math.cos(a - Math.PI / 6) * r * .55, Math.sin(a - Math.PI / 6) * r * .55, cl / 2 + .001); b.rotation.x = Math.PI / 2; cylG.add(b); const ba = a - Math.PI / 6, st = mesh(RB(r * .14, r * .14, cl * .75, .001), b.material, Math.cos(ba) * r * 1.17, Math.sin(ba) * r * 1.17, 0); st.rotation.z = ba; cylG.add(st); bullets.push(b); // 뒤에서 보이는 탄 + 옆면의 빛 줄(쏘면 꺼져요)
     }
     cylG.add(mesh(cyl(r * .2, r * .2, cl * 1.05, 10), M.light, 0, 0, 0, Math.PI / 2));
-    P.piv = piv; P.cyl = cylG; P.bullets = bullets; P.ang = 0; P.angT = 0;
+    P.piv = piv; P.cyl = cylG; P.bullets = bullets; P.ang = 0; P.angT = 0; P.shots = 0; P.lit = G.color.clone();
     const sl = new THREE.Group(); for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; sl.add(mesh(cyl(r * .2, r * .2, cl * .7, 8), G, Math.cos(a) * r * .55, Math.sin(a) * r * .55, 0, Math.PI / 2)); } sl.add(mesh(cyl(r * .8, r * .8, .012, 16), M.dark, 0, 0, cl * .4, Math.PI / 2));
     P.loader = hide(sl);
   } else if (kind === 'pump') {
@@ -622,7 +622,7 @@ function reloadAnim(rl, rp, now, dt) {
       if (on && x > .26 && !P.ejected) { P.ejected = true; P.bullets.forEach(b => { b.visible = false; casing(b.getWorldPosition(new THREE.Vector3())); }); }
       const ld = bump(.4, .66, x); rot.x -= ld * .35;
       P.loader.visible = on && x > .4 && x < .64; if (P.loader.visible) { P.loader.position.copy(P.cyl.getWorldPosition(new THREE.Vector3())); P.piv.parent.worldToLocal(P.loader.position); P.loader.position.z += (1 - ss(.42, .56, x)) * .12; P.loader.rotation.z = P.piv.rotation.z; P.loader.position.x += Math.sin(-P.piv.rotation.z) * 0; }
-      if (on && x > .56) P.bullets.forEach(b => b.visible = true);
+      if (on && x > .56) { P.bullets.forEach(b => { b.visible = true; b.material.color.copy(P.lit); }); P.shots = 0; }
       if (on && x > .78 && x < .92) P.angT += dt * 18; // 닫으면서 휙 돌리기
       if (!on) { P.ejected = false; P.bullets.forEach(b => b.visible = true); }
       break;
@@ -678,7 +678,7 @@ function reloadAnim(rl, rp, now, dt) {
       break;
     }
   }
-  if (rl.kind === 'revolver') { P.ang += (P.angT - P.ang) * Math.min(1, dt * 25); P.cyl.rotation.z = P.ang; }
+  if (rl.kind === 'revolver') { P.ang += (P.angT - P.ang) * Math.min(1, dt * 14); P.cyl.rotation.z = P.ang; }
 }
 function casing(p) { // 떨어지는 탄피
   const o = mesh(cyl(.005, .005, .02, 8), new THREE.MeshStandardMaterial({ color: 0xd4a640, metalness: .9, roughness: .3 })); o.position.copy(p); scene.add(o);
@@ -807,7 +807,7 @@ const View3D = {
   fire(w, dist) {
     if (w.id === 'bow' || w.id === 'xbow') return shootArrow(w, dist);
     kick = 1;
-    const rv = held?.userData.rl; if (rv?.kind === 'revolver') rv.P.angT += Math.PI / 3; // 실린더 한 칸
+    const rv = held?.userData.rl; if (rv?.kind === 'revolver') { const P = rv.P; P.bullets[P.shots % 6].material.color.set(0x2a2218); P.shots++; P.angT += Math.PI / 3; } // 쏜 칸은 빈 탄피로 어두워지고 실린더가 한 칸(60도) 돌아요
     camera.updateMatrixWorld(); const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()); // 쏜 순간의 방향으로 공간에 고정
     // 총구 끝에서 출발해 쏜 순간의 조준점으로: 두 점 모두 공간에 고정되니 화면을 돌려도 휘지 않아요
     held?.updateMatrixWorld(true); const from = muzzleWorld(new THREE.Vector3());
@@ -872,8 +872,9 @@ const View3D = {
       const rk = rp < 0 || rl ? 0 : sm(0, .22, rp) * (1 - sm(.78, 1, rp)); // 내렸다가 올리기 (전용 동작이 없는 무기)
       const clack = rp < 0 || rl ? 0 : Math.sin(Math.min(1, Math.max(0, (rp - .42) / .14)) * Math.PI); // 탄창 끼우는 순간 톡
       const portrait = W < H;
-      held.position.set(portrait ? .12 : .24, (portrait ? -.17 : -.14) + bob - rk * .1 - throwHide * .15, -.38 + kick * .04);
-      held.rotation.set(kick * .12 + rk * .28 + clack * .06, .04 - rk * .15, rk * .55);
+      const pistol = w.cat === '권총'; // 권총은 작아서 화면 안쪽으로 당겨 들어요 (리볼버 실린더가 보이게)
+      held.position.set(pistol ? (portrait ? .065 : .14) : portrait ? .12 : .24, (pistol ? (portrait ? -.105 : -.1) : portrait ? -.17 : -.14) + bob - rk * .1 - throwHide * .15, (pistol ? -.3 : -.38) + kick * .04);
+      held.rotation.set(kick * .12 + rk * .28 + clack * .06, (w.id === 'revolver' ? -.32 : .04) - rk * .15, rk * .55); // 리볼버는 살짝 돌려 실린더 옆면이 보여요
       held.position.y += clack * .018; held.position.x -= rk * .03;
       if (rl) reloadAnim(rl, rp, now, dt);
       if (melee) {
