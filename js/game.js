@@ -600,7 +600,7 @@ const SIGHTS = {
   flame: { z: 1.05, name: '화염 범위' }, freeze: { z: 1.2, name: '냉기 조준' }, tesla: { z: 1.15, name: '전기 조준' },
 };
 // view3d가 쓰는 종류: 스코프처럼 화면을 확대해 덮는 조준기
-const SIGHT_KIND = { sniper: 'scope', rail: 'rail', scout: 'acog', xbow: 'xbow' };
+const SIGHT_KIND = { sniper: 'scope', rail: 'scope', scout: 'acog', xbow: 'xbow' }; // 레일건도 저격총과 똑같은 확대 경로를 써요
 // 연사가 빠를수록 조준점이 작아져 맞추기 어렵고, 느릴수록 넉넉해요 (화면 짧은 변 대비 반지름)
 function adsK(w) {
   if (w.fire === 'beam') return { flame: .06, freeze: .03, tesla: .045 }[w.id] || .04;
@@ -1196,7 +1196,7 @@ const Game = {
         const ck = clamp(this.chargeK || 0, 0, 1); glowLine('#34d1ff', 3, () => ctx.arc(cx, cy, R * .5, -Math.PI / 2, -Math.PI / 2 + ck * Math.PI * 2));
         glowLine('#b4f0ff', 1.5, () => ctx.arc(cx, cy, T, 0, 7)); glowDot(cx, cy, 1.6, '#b4f0ff');
       }
-      if (V3w()?.xr) { const md = V3w().scopeMode; ctx.font = '700 12px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fffc'; ctx.fillText(`확대 방식: ${({ test: '자동', copy: '복사', direct: '직접', off: '끔' })[md] || md} · 화면 두 번 탭하면 바꿔요`, cx, cy + R + 22); }
+      if (V3w()?.xr) { const md = V3w().scopeMode; ctx.font = '700 12px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fffc'; ctx.fillText(`확대 방식: ${({ test: '자동', copy: '복사', direct: '직접', off: '끔' })[md] || md} · 화면 두 번 탭하면 바꿔요`, cx, cy + R + 22); ctx.font = '600 10px sans-serif'; ctx.fillStyle = '#fff8'; ctx.fillText(V3w().scopeDbg || '', cx, cy + R + 38); }
     } else if (id === 'scout' || id === 'xbow') {
       const R = m * (id === 'xbow' ? .3 : .34); mask(R, .92);
       ctx.strokeStyle = '#111'; ctx.lineWidth = 10; ctx.beginPath(); ctx.arc(cx, cy, R + 4, 0, 7); ctx.stroke();
