@@ -959,9 +959,9 @@ const Game = {
     const reachD = wall || (inRange ? tg.dist : w.fire === 'throw' ? (surf ? clamp(surf, .8, w.range) : Math.min(w.range, w.id === 'disc' ? 8 : 12)) : 40);
     if (v) { if (w.fire === 'melee') v.melee(w, this.swingDir); else if (w.fire === 'throw') v.throwIt(w, reachD, reachD / w.speed * 1000); else v.fire(w, reachD); }
     if (w.id === 'disc') { const outMs = Math.max(250, reachD / w.speed * 1000); s.reloadEnd = now() + outMs * 2.1 + 120; } // 원반이 돌아와야 다시 던져요
-    else if (w.fire === 'melee') this.fx.push({ k: 'slash', t, life: 220, c: w.color, dir: Math.random() < .5 ? 1 : -1 });
+    else if (v) { } // 3D 화면에서는 3D 총알만 (2D 선이 화면 구석에서 따로 나가지 않게)
     else if (w.fire === 'throw') this.fx.push({ k: 'proj', t, life: inRange ? tg.dist / w.speed * 1000 : 450, c: w.color, w: w.id });
-    else this.fx.push({ k: 'tracer', t, life: 110, c: w.color });
+    else if (w.fire !== 'melee') this.fx.push({ k: 'tracer', t, life: 110, c: w.color });
     if (wall && inRange) { if (w.fire !== 'melee' && w.fire !== 'throw') V3()?.impact(wall, '#cfd8dc'); this.float('장애물에 막혔어요', '#cfd8dc'); return; }
     if (!inRange) { if (tg && w.fire === 'melee') this.float('너무 멀어요', '#fff'); else if (tg) this.float('사거리 밖', '#fff'); return; }
     const delay = w.fire === 'throw' ? tg.dist / w.speed * 1000 : 0;

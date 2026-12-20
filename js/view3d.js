@@ -796,8 +796,8 @@ const View3D = {
     kick = 1;
     const rv = held?.userData.rl; if (rv?.kind === 'revolver') rv.P.angT += Math.PI / 3; // 실린더 한 칸
     camera.updateMatrixWorld(); const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()); // 쏜 순간의 방향으로 공간에 고정
-    // 시선과 거의 같은 선에서 출발해야 화면을 돌려도 휘어 보이지 않아요
-    const from = aimPoint(.7, new THREE.Vector3()).lerp(muzzleWorld(new THREE.Vector3()), .3);
+    // 총구 끝에서 출발해 쏜 순간의 조준점으로: 두 점 모두 공간에 고정되니 화면을 돌려도 휘지 않아요
+    held?.updateMatrixWorld(true); const from = muzzleWorld(new THREE.Vector3());
     const big = w.dmg >= 40 || w.fire === 'charge';
     tracer(from, to, w.color, big ? .035 : .018, big ? 160 : 120);
     if (w.id === 'shotgun') for (let i = 0; i < 5; i++) tracer(from, to.clone().add(new THREE.Vector3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(.6)), w.color, .012, 100);
@@ -865,12 +865,12 @@ const View3D = {
       if (rl) reloadAnim(rl, rp, now, dt);
       if (melee) {
         // 컨트롤러 위치를 그대로 무기 자세로: 스프링으로 부드럽게 따라가서 떨리지 않아요
-        const sk = 240, sc = 2 * Math.sqrt(sk), hdt = Math.min(dt, .04);
+        const sk = 420, sc = 2 * Math.sqrt(sk), hdt = Math.min(dt, .025);
         padVX += (((padOn ? padX : 0) - padSX) * sk - padVX * sc) * hdt; padSX += padVX * hdt;
         padVY += (((padOn ? padY : 0) - padSY) * sk - padVY * sc) * hdt; padSY += padVY * hdt;
         const X = Math.max(-1.3, Math.min(1.3, padSX)), Y = Math.max(-1.3, Math.min(1.3, padSY)), s = padOn ? 0 : Math.sin(swing * Math.PI);
         const wk = held.userData.whip ? 1.7 : 1; // 채찍은 손목을 더 크게 꺾어 끈에 힘을 실어요
-        held.rotation.set(-.12 - Y * .85 * wk - Math.abs(X) * .25 - s * .9, X * .35 * wk + swingDir * s * .6, -X * .6 * wk + swingDir * s * .5);
+        held.rotation.set(-.12 - Y * .95 * wk - Math.abs(X) * .25 - s * .9, X * .5 * wk + swingDir * s * .6, -X * .7 * wk + swingDir * s * .5);
         held.position.x += -X * .03 - .05 - swingDir * s * .12; held.position.y += -Y * .06 - .02;
       }
       if (adsK > .001 && !melee && w.fire !== 'beam' && w.id !== 'minigun') { // 조준 (화염·냉기·번개·미니건은 허리 높이 그대로): 총을 화면 가운데로 올려 눈높이에 맞춰요
