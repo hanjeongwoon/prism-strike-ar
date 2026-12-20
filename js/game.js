@@ -39,6 +39,7 @@ function colorDist(a, b) {
 }
 const hsvCss = c => `hsl(${c.h | 0} ${Math.round(c.s * 70)}% ${Math.round(c.v * (1 - c.s / 2) * 100)}%)`;
 
+function iou(a, b) { const x0 = Math.max(a[0], b[0]), y0 = Math.max(a[1], b[1]), x1 = Math.min(a[0] + a[2], b[0] + b[2]), y1 = Math.min(a[1] + a[3], b[1] + b[3]); const i = Math.max(0, x1 - x0) * Math.max(0, y1 - y0); return i / (a[2] * a[3] + b[2] * b[3] - i || 1); }
 function toast(t, ms = 2600) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
 function show(id) { document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); }
 function modal(html) {
@@ -68,7 +69,7 @@ const buzz = ms => { try { navigator.vibrate?.(ms) } catch { } };
 
 // ---------- 상태 ----------
 const S = {
-  name: store.get('nick', ''), col: store.get('col', COLORS[0]), team: 'A',
+  name: store.get('nick', ''), col: store.get('col', COLORS[0]), cols: store.get('cols', []), team: 'A',
   myId: null, room: null, players: [], phase: 'home', picks: [], solo: false, endInfo: null,
 };
 
@@ -128,7 +129,7 @@ const Net = {
         p.on('open', id => {
           opened = true; this.peer = p; this.isHost = true; S.myId = id;
           Host.init(code, mode, max, opts);
-          Host.handle(id, { t: 'hello', name: S.name, col: S.col });
+          Host.handle(id, { t: 'hello', name: S.name, col: S.col, cols: S.cols });
           res(code);
         });
         p.on('connection', c => Host.accept(c));
@@ -154,7 +155,7 @@ const Net = {
         this.peer = p; S.myId = id;
         const c = p.connect(PREFIX + code, { reliable: true });
         this.conn = c;
-        c.on('open', () => { c.send({ t: 'hello', name: S.name, col: S.col }); });
+        c.on('open', () => { c.send({ t: 'hello', name: S.name, col: S.col, cols: S.cols }); });
         c.on('data', d => { if (!done && d.t === 'welcome') { done = true; clearTimeout(to); res(); } if (d.t === 'reject') { clearTimeout(to); fail({ type: d.why }); return; } Client.handle(d); });
         c.on('close', () => { if (done && this.conn === c) { toast('방과의 연결이 끊어졌어요'); leaveAll(); } });
       });
@@ -175,12 +176,13 @@ const Host = {
     c.on('close', () => { Net.conns.delete(c.peer); const p = this.P.get(c.peer); if (p) { this.P.delete(c.peer); this.feed(`${p.name} 님이 나갔어요`); this.state(); this.checkWin(); this.checkReady(); } });
   },
   bc(msg) { for (const c of Net.conns.values()) { if (c.open) try { c.send(msg) } catch { } } Client.handle(msg); },
-  list() { return [...this.P.values()].map(({ id, name, col, team, hp, alive, ready, kills, deaths, wid }) => ({ id, name, col, team, hp, alive, ready, kills, deaths, wid })); },
+  list() { return [...this.P.values()].map(({ id, name, col, cols, team, hp, alive, ready, kills, deaths, wid }) => ({ id, name, col, cols, team, hp, alive, ready, kills, deaths, wid })); },
   state() { if (this.room) this.bc({ t: 'state', room: this.room, players: this.list() }); },
   feed(text) { this.bc({ t: 'feed', text }); },
   phase(phase, ms, extra = {}) { this.room.phase = phase; this.state(); this.bc({ t: 'phase', phase, ms, ...extra }); },
   later(fn, ms) { this.timers.push(setTimeout(fn, ms)); },
   cleanName(n) { return String(n || '플레이어').replace(/[\u0000-\u001f]/g, '').slice(0, 10) || '플레이어'; },
+  cleanCols(a) { return Array.isArray(a) ? a.slice(0, 4).map(c => this.cleanCol(c)) : []; },
   cleanCol(c) { return c && isFinite(c.h) && isFinite(c.s) && isFinite(c.v) ? { h: +c.h, s: clamp(+c.s, 0, 1), v: clamp(+c.v, 0, 1), n: String(c.n || '').slice(0, 6) } : COLORS[0]; },
   handle(from, d, c) {
     const R = this.room; if (!R || !d || typeof d !== 'object') return;
@@ -191,14 +193,14 @@ const Host = {
       if (this.P.size >= R.max) { c?.send({ t: 'reject', why: 'full' }); setTimeout(() => c?.close(), 300); return; }
       if (c) Net.conns.set(from, c);
       const ta = [...this.P.values()].filter(x => x.team === 'A').length;
-      this.P.set(from, { id: from, name: this.cleanName(d.name), col: this.cleanCol(d.col), team: ta <= this.P.size - ta ? 'A' : 'B', hp: this.room.hp, alive: true, ready: false, kills: 0, deaths: 0, loadout: null });
+      this.P.set(from, { id: from, name: this.cleanName(d.name), col: this.cleanCol(d.col), cols: this.cleanCols(d.cols), team: ta <= this.P.size - ta ? 'A' : 'B', hp: this.room.hp, alive: true, ready: false, kills: 0, deaths: 0, loadout: null });
       if (c) c.send({ t: 'welcome', id: from });
       else Client.handle({ t: 'welcome', id: from });
       this.feed(`${this.cleanName(d.name)} 님이 들어왔어요`);
       this.state(); return;
     }
     if (!p) return;
-    if (d.t === 'profile') { p.name = this.cleanName(d.name); p.col = this.cleanCol(d.col); this.state(); }
+    if (d.t === 'profile') { p.name = this.cleanName(d.name); p.col = this.cleanCol(d.col); p.cols = this.cleanCols(d.cols); this.state(); }
     else if (d.t === 'team' && R.phase === 'lobby' && (d.team === 'A' || d.team === 'B')) { p.team = d.team; this.state(); }
     else if (d.t === 'loadout' && R.phase === 'loadout') { p.loadout = (d.w || []).filter(id => WMAP[id]).slice(0, 2); p.wid = p.loadout[0]; p.ready = true; this.state(); this.checkReady(); }
     else if (d.t === 'wpn' && p.loadout?.includes(d.id) && p.wid !== d.id) { p.wid = d.id; this.state(); }
@@ -343,7 +345,7 @@ function renderSwatches() {
   $('#swatches').innerHTML = COLORS.map((c, i) => `<button data-i="${i}" style="background:${c.hex}" class="${S.col.n === c.n ? 'on' : ''}" aria-label="${c.n}" title="${c.n}"></button>`).join('');
 }
 $('#swatches').onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; setCol(COLORS[+b.dataset.i]); };
-function setCol(c) { S.col = { h: c.h, s: c.s, v: c.v, n: c.n }; store.set('col', S.col); renderSwatches(); Net.send({ t: 'profile', name: S.name, col: S.col }); }
+function setCol(c, cols = []) { S.col = { h: c.h, s: c.s, v: c.v, n: c.n }; S.cols = cols; store.set('col', S.col); store.set('cols', S.cols); renderSwatches(); Net.send({ t: 'profile', name: S.name, col: S.col, cols: S.cols }); }
 $('#team-pick').onclick = e => { const b = e.target.closest('[data-team]'); if (b) Net.send({ t: 'team', team: b.dataset.team }); };
 $('#b-start').onclick = () => Net.send({ t: 'start' });
 $('#b-leave').onclick = () => leaveAll();
@@ -351,7 +353,9 @@ $('#b-copy').onclick = async () => { try { await navigator.clipboard.writeText(S
 
 // 셀카 카메라로 옷 색 찍기
 $('#b-shirt').onclick = async () => {
-  modal(`<h3 style="margin-top:0">옷 색 찍기</h3><p class="hint">노란 네모 안에 상의가 꽉 차게 맞춘 뒤 찍어 주세요.</p><div class="vw"><video id="sv" playsinline muted autoplay></video><div class="tgt"></div></div><button id="b-snap" class="pri wide">이 색으로 등록</button><button id="b-mx" class="wide">닫기</button>`);
+  const STEPS = ['정면에서 밝은 쪽을 보고', '몸을 조금 옆으로 돌리고', '그늘진 쪽(조명 반대)을 보고'];
+  modal(`<h3 style="margin-top:0">옷 색 찍기 <span id="snap-n">1/3</span></h3><p class="hint" id="snap-h">노란 네모 안에 상의가 꽉 차게 맞춘 뒤, ${STEPS[0]} 찍어 주세요. 여러 조명에서 찍어 둘수록 경기 중에 정확하게 알아봐요.</p><div class="vw"><video id="sv" playsinline muted autoplay></video><div class="tgt"></div></div><button id="b-snap" class="pri wide">찍기</button><button id="b-mx" class="wide">닫기</button>`);
+  const shots = [];
   let st = null;
   const stop = () => { st?.getTracks().forEach(t => t.stop()); closeModal(); };
   $('#b-mx').onclick = stop;
@@ -362,16 +366,27 @@ $('#b-shirt').onclick = async () => {
   $('#b-snap').onclick = () => {
     const v = $('#sv'); if (!v.videoWidth) return;
     // 화면은 좌우 반전이지만 영역이 가운데라 같은 자리
-    const c = sampleRegion(v, v.videoWidth * .35, v.videoHeight * .55, v.videoWidth * .3, v.videoHeight * .25);
-    const near = COLORS.reduce((b, x) => colorDist(c, x) < colorDist(c, b) ? x : b, COLORS[0]);
-    setCol({ ...c, n: '찍은 색' });
-    toast(`등록했어요 (${near.n} 계열)`);
+    const c = sampleRegion(v, v.videoWidth * .35, v.videoHeight * .55, v.videoWidth * .3, v.videoHeight * .25, frameGain(v));
+    shots.push(c); buzz(15);
+    if (shots.length < STEPS.length) { $('#snap-n').textContent = `${shots.length + 1}/${STEPS.length}`; $('#snap-h').textContent = `좋아요! 이번에는 ${STEPS[shots.length]} 찍어 주세요.`; return; }
+    const near = COLORS.reduce((b, x) => colorDist(shots[0], x) < colorDist(shots[0], b) ? x : b, COLORS[0]);
+    setCol({ ...shots[0], n: '찍은 색' }, shots);
+    toast(`3장 등록했어요 (${near.n} 계열)`);
     stop();
   };
 };
 const smp = document.createElement('canvas'); smp.width = smp.height = 12;
 const sctx = smp.getContext('2d', { willReadFrequently: true });
-function sampleRegion(v, x, y, w, h) {
+// 조명 색 보정: 화면 전체 평균이 회색이 되도록 (노란 전등, 파란 그늘 보정)
+function frameGain(v) {
+  const vw = v.videoWidth || v.width, vh = v.videoHeight || v.height; if (!vw) return null;
+  sctx.drawImage(v, 0, 0, vw, vh, 0, 0, 12, 12);
+  const d = sctx.getImageData(0, 0, 12, 12).data, a = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) { a[0] += d[i]; a[1] += d[i + 1]; a[2] += d[i + 2]; }
+  const m = (a[0] + a[1] + a[2]) / 3;
+  return a.map(x => clamp(m / Math.max(1, x), .8, 1.25));
+}
+function sampleRegion(v, x, y, w, h, gain) {
   sctx.drawImage(v, x, y, w, h, 0, 0, 12, 12);
   const d = sctx.getImageData(0, 0, 12, 12).data;
   // 밝기 중간값 근처 픽셀만 평균 (그림자/반사 제외)
@@ -379,7 +394,7 @@ function sampleRegion(v, x, y, w, h) {
   for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i + 1], d[i + 2], d[i] + d[i + 1] + d[i + 2]]);
   px.sort((a, b) => a[3] - b[3]);
   const mid = px.slice(px.length * .2 | 0, px.length * .8 | 0);
-  const avg = [0, 1, 2].map(k => mid.reduce((s, p) => s + p[k], 0) / mid.length);
+  const avg = [0, 1, 2].map(k => Math.min(255, mid.reduce((s, p) => s + p[k], 0) / mid.length * (gain ? gain[k] : 1)));
   return rgb2hsv(...avg);
 }
 
@@ -437,7 +452,7 @@ function openLoadout(ms) {
   S.picks = store.get('picks', ['pulse', 'saber']).filter(id => WMAP[id]).slice(0, 2);
   gridCat = '전체';
   $('#b-lo-back').classList.toggle('hide', !S.solo);
-  $('#xr-opt').classList.toggle('hide', !S.solo); $('#xr-on').checked = store.get('xr', true);
+  $('#xr-opt').classList.toggle('hide', false); $('#xr-on').checked = store.get('xr', true);
   const xs = () => { const v = window.View3D; $('#xr-st').textContent = `AR 상태: ${v ? v.xrWhy : '불러오는 중'}${v?.xrErr ? ' · 시작 실패: ' + v.xrErr : ''}`; $('#xr-on').disabled = !v?.xrOk; }; xs(); setTimeout(xs, 800);
   clearInterval(loTimer);
   loEnd = ms ? now() + ms : 0;
@@ -471,8 +486,25 @@ $('#b-ready').onclick = async () => {
     }
     await Game.askMotion(); Game.start('solo', 3500); setTimeout(() => Game.go(0), 3500);
   }
-  else sendLoadout();
+  else {
+    // 멀티도 AR로: 버튼을 누른 이 순간에만 AR을 켤 수 있어요 (브라우저 규칙)
+    const v = window.View3D;
+    if (v?.xrOk && store.get('xr', true) && !V3w()?.xr) {
+      const ok = await v.startXR(t => Game.frame(t), () => xrEnded());
+      if (ok) {
+        show('s-game'); $('#loading').classList.remove('hide'); $('#load-t').textContent = 'AR 준비 완료! 다른 플레이어를 기다리는 중…'; $('#load-p').style.width = '100%';
+      } else toast('AR을 시작하지 못했어요: ' + (v.xrErr || '알 수 없음') + '. 일반 모드로 해요', 5000);
+    }
+    sendLoadout();
+  }
 };
+// AR이 끝났을 때: 일부러 일반 모드로 바꾼 경우가 아니면 경기에서 나가요
+let xrFallback = false;
+function xrEnded() {
+  if (xrFallback) { xrFallback = false; return; }
+  if (Game.on) leaveAll();
+  else if (S.phase === 'loadout') { $('#loading').classList.add('hide'); show('s-loadout'); }
+}
 
 // ---------- 결과 ----------
 function showEnd(title, rank) {
@@ -537,7 +569,7 @@ const Game = {
   async start(kind, ms) {
     this.kind = kind; this.on = true; this.live = false; this.dead = false;
     this.hp = MAX_HP; this.dev = MODES[kind === 'solo' ? 'solo' : S.room.mode].device ? DEVICE_USES : 0;
-    this.buffUntil = this.frozenUntil = 0; this.fx = []; this.pend = []; this.drones = []; this.persons = []; this.kills = 0; this.wave = 0;
+    this.buffUntil = this.frozenUntil = 0; this.fx = []; this.pend = []; this.drones = []; this.persons = []; this.tracks = []; this.learn = {}; this.kills = 0; this.wave = 0;
     const picks = S.picks.length ? S.picks : ['pulse'];
     this.slots = picks.map(id => ({ w: WMAP[id], ammo: WMAP[id].mag || 0, reloadEnd: 0, last: 0, burst: 0, nextB: 0, held: 0, spin: 0 }));
     this.slot = 0; this.ads = false; $('#b-aim')?.classList.remove('on'); $('#xh').classList.remove('ads');
@@ -551,6 +583,8 @@ const Game = {
     const cd = now() + ms; this.cdEnd = cd;
     const ld = $('#loading');
     const camOk = V3w()?.xr ? true : await this.camOn();
+    if (window.View3D) View3D.grabOn = kind === 'multi' && !!V3w()?.xr;
+    if (kind === 'multi' && V3w()?.xr) this.later(() => this.checkXRGrab(), 3500);
     if (kind === 'multi') {
       if (!camOk) { ld.classList.remove('hide'); $('#load-t').textContent = '카메라를 켤 수 없어요. 브라우저 설정에서 카메라를 허용해 주세요. (상대를 맞히려면 카메라가 필요해요)'; }
       else if (!this.model) {
@@ -568,6 +602,17 @@ const Game = {
     this.live = true; this.t0 = now(); this.endAt = ms ? now() + ms : 0;
     if (this.kind === 'solo') { this.setBanner('자유 연습', 1800, '적 추가 버튼으로 드론을 불러보세요'); this.spawn('d', true); }
     else this.setBanner('시작!', 900);
+  },
+  later(fn, ms) { setTimeout(() => { if (this.on) fn(); }, ms); },
+  // AR 중 카메라 영상을 못 받는 휴대폰이면 사람 인식이 안 되니 일반 모드로 바꿔요
+  async checkXRGrab() {
+    const v = V3w(); if (!v?.xr || v.grabOk !== false) return;
+    toast('이 휴대폰은 AR 중에 상대를 인식할 수 없어서 일반 모드로 바꿔요', 5000);
+    xrFallback = true; v.grabOn = false; v.endXR();
+    await new Promise(res => setTimeout(res, 300));
+    if (!this.on) return;
+    await this.camOn(); v.start('multi'); v.setWeapon(this.cur().w);
+    if (!this.raf) { this.last = now(); this.raf = requestAnimationFrame(t => this.frame(t)); }
   },
   stop() {
     this.on = false; this.live = false; this.trig = false;
@@ -592,23 +637,41 @@ const Game = {
   // ----- 사람 인식 (멀티) -----
   async detect() {
     if (!this.on || this.kind !== 'multi') return;
-    if (this.model && !this.detBusy && video.readyState >= 2 && video.videoWidth) {
+    const src = this.src();
+    if (this.model && !this.detBusy && src) {
       this.detBusy = true;
       try {
         const snap = V3()?.snapCam(); // 영상을 잡은 순간의 휴대폰 방향
-        const pr = await this.model.detect(video, 6, .4);
+        this.srcEl = src; this.srcW = src.videoWidth || src.width; this.srcH = src.videoHeight || src.height;
+        const pr = await this.model.detect(src, 6, .4);
         this.persons = pr.filter(p => p.class === 'person').map(p => ({ b: p.bbox, t: now() }));
-        for (const p of this.persons) p.who = this.identify(p.b, true);
+        for (const p of this.persons) p.dist = this.personDist(p.b);
+        this.track();
         this.tagWeapons(snap);
         const w = this.cur()?.w;
         const a = w && this.aimPerson(w);
-        this.aimInfo = a ? { ...a, who: this.identify(a.b) } : null;
+        this.aimInfo = a ? { ...a, who: a.p?.who || this.identify(a.b) } : null;
       } catch { }
       this.detBusy = false;
     }
     setTimeout(() => this.detect(), 110);
   },
-  // 상대 머리 위에 지금 들고 있는 무기를 3D로 띄워요
+  // 사람 인식에 쓸 영상: AR 중이면 AR 카메라 영상, 아니면 카메라 영상
+  src() {
+    const v = V3w();
+    if (v?.xr) return v.grab;
+    return video.readyState >= 2 && video.videoWidth ? video : null;
+  },
+  // 거리: AR 깊이 정보 → 없으면 사람 상자 크기로 (서 있으면 키, 잘리거나 앉으면 어깨 폭)
+  personDist(b) {
+    const [x, y, bw, bh] = b, vw = this.srcW || W, vh = this.srcH || H, v = V3w();
+    const d = v?.xr ? v.depthIn((x + bw * .3) / vw, (y + bh * .15) / vh, (x + bw * .7) / vw, (y + bh * .5) / vh) : null;
+    if (d) return d;
+    const m = this.vmap(), th = Math.tan(((v?.xr ? 64 : 64) / (v?.zoom || 1)) * Math.PI / 360), f = H / (2 * th);
+    const cutB = y + bh >= vh - 3, cutT = y <= 3, tall = bh / Math.max(1, bw) > 1.9;
+    if (!cutB && !cutT && tall) return clamp(1.7 * f / (bh * m.s), .5, 30);
+    return clamp(.48 * f / (bw * m.s), .5, 30); // 어깨 폭 약 48cm
+  },
   tagWeapons(snap) {
     const v3 = V3(); if (!v3 || !snap) return;
     const m = this.vmap();
@@ -620,10 +683,10 @@ const Game = {
       const cut = y + bh >= m.vh - 3; // 발이 잘리면 키로 거리를 재지 않고 어깨 폭으로 재요
       // 머리 꼭대기는 상자 위쪽에서 상자 높이의 1.5%쯤 아래
       const sx = (x + bw / 2) * m.s + m.ox, sy = (y + bh * .015) * m.s + m.oy;
-      v3.tagWeapon(who.id, WMAP[who.wid], sx, sy, cut ? { w: bw * m.s, wm: .45 } : { h: bh * m.s, hm: 1.7 }, snap);
+      v3.tagWeapon(who.id, WMAP[who.wid], sx, sy, p.dist ? { d: p.dist } : cut ? { w: bw * m.s, wm: .45 } : { h: bh * m.s, hm: 1.7 }, snap);
     }
   },
-  vmap() { const vw = video.videoWidth || W, vh = video.videoHeight || H, z = V3()?.zoom || 1, s0 = Math.max(W / vw, H / vh), s = s0 * z; return { s, ox: W / 2 - vw * s / 2, oy: H / 2 - vh * s / 2, vh }; },
+  vmap() { const vw = this.srcW || video.videoWidth || W, vh = this.srcH || video.videoHeight || H, z = V3()?.zoom || 1, s0 = Math.max(W / vw, H / vh), s = s0 * z; return { s, ox: W / 2 - vw * s / 2, oy: H / 2 - vh * s / 2, vh }; },
   aimPerson(w) {
     const m = this.vmap(), cx = W / 2, cy = H / 2, tol = this.spr(w) * Math.min(W, H) * 1.5 + 6;
     let best = null;
@@ -631,26 +694,66 @@ const Game = {
       if (now() - p.t > 600) continue;
       const [x, y, bw, bh] = p.b, X = x * m.s + m.ox, Y = y * m.s + m.oy, BW = bw * m.s, BH = bh * m.s;
       if (cx >= X - tol && cx <= X + BW + tol && cy >= Y - tol && cy <= Y + BH + tol) {
-        // 사람 키 약 1.7m가 화면 세로를 채우는 거리 ≈ 1.5m 기준으로 거리 추정
-        const frac = bh / m.vh, edge = y + bh >= m.vh - 4 || y <= 4;
-        const dist = (edge ? 1.1 : 1.5) / Math.max(.02, frac);
-        if (!best || dist < best.dist) best = { b: p.b, dist, box: [X, Y, BW, BH] };
+        const dist = p.dist || this.personDist(p.b);
+        if (!best || dist < best.dist) best = { b: p.b, dist, box: [X, Y, BW, BH], p };
       }
     }
     return best;
   },
-  identify(b, tag) {
-    const m = me(); const teams = MODES[S.room?.mode]?.teams && !tag;
-    const foes = S.players.filter(p => p.id !== S.myId && p.alive && !(teams && m && p.team === m.team));
-    if (!foes.length) return null;
-    const [x, y, bw, bh] = b;
-    let c;
-    try { c = sampleRegion(video, x + bw * .3, y + bh * .28, bw * .4, bh * .27); } catch { return foes.length === 1 ? foes[0] : null; }
-    if (teams) return foes.reduce((a, f) => colorDist(c, f.col) < colorDist(c, a.col) ? f : a, foes[0]);
-    if (foes.length === 1) return foes[0];
-    const sc = foes.map(f => [f, colorDist(c, f.col)]).sort((a, b) => a[1] - b[1]);
-    return sc[0][1] < .75 ? sc[0][0] : null;
+  // ----- 상대 알아보기 -----
+  // 상의 색(등록한 3장 + 경기 중 배운 색) + 하의 색(경기 중 배움)으로 점수를 매기고,
+  // 프레임마다 같은 사람을 따라가며 투표해서 이름이 휙휙 바뀌지 않게 해요
+  feats(b) {
+    const src = this.srcEl || video, [x, y, bw, bh] = b, vh = this.srcH || video.videoHeight;
+    const g = this._gain, top = sampleRegion(src, x + bw * .3, y + bh * .28, bw * .4, bh * .25, g);
+    const bot = y + bh < vh - 3 ? sampleRegion(src, x + bw * .32, y + bh * .64, bw * .36, bh * .18, g) : null;
+    return { top, bot };
   },
+  score(f, p) {
+    const L = this.learn[p.id] || { top: [], bot: [] };
+    const refs = [p.col, ...(p.cols || []), ...L.top];
+    let d = Math.min(...refs.map(c => colorDist(f.top, c)));
+    if (f.bot && L.bot.length) d = d * .7 + Math.min(...L.bot.map(c => colorDist(f.bot, c))) * .3;
+    return d;
+  },
+  track() {
+    const others = S.players.filter(p => p.id !== S.myId && p.alive);
+    const prev = this.tracks || [], used = new Set(), t = now();
+    try { this._gain = frameGain(this.srcEl); } catch { this._gain = null; }
+    this.tracks = this.persons.map(p => {
+      let best = null, bi = 0;
+      prev.forEach((q, i) => { if (used.has(i) || t - q.t > 1500) return; const o = iou(p.b, q.b); if (o > .25 && o > bi) { bi = o; best = i; } });
+      const votes = best != null ? (used.add(best), { ...prev[best].votes }) : {};
+      for (const k in votes) votes[k] *= .6;
+      let f = null; try { f = this.feats(p.b); } catch { }
+      const sc = f ? others.map(o => [o, this.score(f, o)]).sort((a, b) => a[1] - b[1]) : [];
+      for (const [o, d] of sc) votes[o.id] = (votes[o.id] || 0) + Math.exp(-d * 4);
+      const ranked = Object.entries(votes).filter(([id]) => others.some(o => o.id === id)).sort((a, b) => b[1] - a[1]);
+      let who = null;
+      if (others.length === 1) who = others[0];
+      else if (ranked.length && (ranked.length === 1 || ranked[0][1] > ranked[1][1] * 1.35)) who = others.find(o => o.id === ranked[0][0]);
+      // 확실할 때만 지금 모습(조명·하의)을 배워 둬요
+      const sure = who && (others.length === 1 || (sc.length > 1 && sc[0][0] === who && sc[0][1] < .45 && sc[1][1] - sc[0][1] > .35));
+      if (sure && f) this.learnFrom(who.id, f);
+      p.who = who;
+      return { b: p.b, votes, t };
+    });
+  },
+  learnFrom(id, f) {
+    const L = this.learn[id] ||= { top: [], bot: [], t: 0 };
+    if (now() - L.t < 900) return; L.t = now();
+    L.top.push(f.top); if (L.top.length > 6) L.top.shift();
+    if (f.bot) { L.bot.push(f.bot); if (L.bot.length > 6) L.bot.shift(); }
+  },
+  identify(b) {
+    const others = S.players.filter(p => p.id !== S.myId && p.alive);
+    if (!others.length) return null; if (others.length === 1) return others[0];
+    let f; try { f = this.feats(b); } catch { return null; }
+    const sc = others.map(o => [o, this.score(f, o)]).sort((a, b) => a[1] - b[1]);
+    return sc[0][1] < .75 && sc[1][1] - sc[0][1] > .15 ? sc[0][0] : null;
+  },
+  // 같은 편이면 맞히지 않아요
+  isMate(p) { const m = me(); return !!(MODES[S.room?.mode]?.teams && m && p && p.team === m.team); },
 
   // ----- 솔로: 가상 공간 시점 -----
   initSoloView() {
@@ -854,7 +957,8 @@ const Game = {
       delay ? setTimeout(go, delay) : go();
       return;
     }
-    const who = this.identify(tg.b);
+    const who = tg.p?.who || this.identify(tg.b);
+    if (who && this.isMate(who)) { if (!quiet) this.float('같은 편이에요', '#34d1ff'); return; }
     if (!who) { if (!quiet && S.players.filter(p => p.id !== S.myId && p.alive).length > 1) this.float('누군지 식별 못 함', '#ffd23d'); return; }
     const go = () => { Net.send({ t: 'hit', target: who.id, dmg, w: w.id }); this.hitMark(dmg, quiet, who.name); };
     delay ? setTimeout(go, delay) : go();
@@ -958,18 +1062,26 @@ const Game = {
       for (let i = 1; i <= 4; i++) { const y = cy + 16 + i * R * .14, hw = 10 - i * 1.6; ctx.beginPath(); ctx.moveTo(cx - hw, y); ctx.lineTo(cx + hw, y); ctx.stroke(); }
       ctx.shadowColor = red; ctx.shadowBlur = 8; ctx.strokeStyle = red; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(cx - 9, cy + 9); ctx.lineTo(cx, cy); ctx.lineTo(cx + 9, cy + 9); ctx.stroke(); ctx.shadowBlur = 0;
     } else if (k === 'dot') {
-      const R = m * .19;
-      ctx.fillStyle = '#4fd8ff10'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 12; ctx.beginPath(); ctx.arc(cx, cy, R + 6, 0, 7); ctx.stroke();
-      ctx.strokeStyle = '#3a4247'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, R + 12, 0, 7); ctx.stroke();
-      glowDot(cx, cy, 3, red);
+      // 실제 소형 도트 사이트: 작은 렌즈 + 얇은 몸통 + 총에 붙는 받침
+      const R = m * .075, mb = R + 4;
+      ctx.fillStyle = '#16191b'; ctx.beginPath(); ctx.moveTo(cx - R * .9, cy + mb - 2); ctx.lineTo(cx + R * .9, cy + mb - 2); ctx.lineTo(cx + R * 1.15, cy + mb + 16); ctx.lineTo(cx - R * 1.15, cy + mb + 16); ctx.fill();
+      ctx.fillStyle = '#2b3135'; ctx.fillRect(cx - R * 1.15, cy + mb + 12, R * 2.3, 4);
+      ctx.fillStyle = 'rgba(120,200,255,.07)'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+      const lg = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R); lg.addColorStop(0, 'rgba(255,255,255,.12)'); lg.addColorStop(.4, 'rgba(255,255,255,0)'); ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(cx, cy, R + 2.5, 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#4a5358'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R + 5, 0, 7); ctx.stroke();
+      ctx.fillStyle = '#1b1f22'; ctx.fillRect(cx + R + 3, cy - 5, 5, 10); // 밝기 조절 다이얼
+      glowDot(cx, cy, 1.8, red);
     } else if (k === 'holo') {
-      const w = m * .42, h = m * .3;
-      ctx.fillStyle = '#4fd8ff0c'; ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
-      ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 10; ctx.strokeRect(cx - w / 2 - 5, cy - h / 2 - 5, w + 10, h + 10);
-      ctx.shadowColor = red; ctx.shadowBlur = 8; ctx.strokeStyle = red; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, 22, 0, 7); ctx.stroke();
-      ctx.beginPath(); [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([dx, dy]) => { ctx.moveTo(cx + dx * 22, cy + dy * 22); ctx.lineTo(cx + dx * 30, cy + dy * 30); }); ctx.stroke(); ctx.shadowBlur = 0;
-      glowDot(cx, cy, 2.2, red);
+      // 홀로그램 사이트: 네모난 창 + 큰 원과 가운데 점, 아래에 배터리 몸통
+      const w = m * .2, h = m * .14;
+      ctx.fillStyle = 'rgba(120,200,255,.06)'; ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
+      ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 5; ctx.strokeRect(cx - w / 2 - 2.5, cy - h / 2 - 2.5, w + 5, h + 5);
+      ctx.fillStyle = '#1b1f22'; ctx.beginPath(); ctx.moveTo(cx - w / 2 - 5, cy - h / 2 - 5); ctx.lineTo(cx - w / 2 + 4, cy - h / 2 - 12); ctx.lineTo(cx + w / 2 - 4, cy - h / 2 - 12); ctx.lineTo(cx + w / 2 + 5, cy - h / 2 - 5); ctx.fill(); // 위 보호대
+      ctx.fillRect(cx - w / 2 - 5, cy + h / 2 + 2, w + 10, 18); ctx.fillStyle = '#2b3135'; ctx.fillRect(cx - w / 2 - 5, cy + h / 2 + 16, w + 10, 4);
+      ctx.shadowColor = red; ctx.shadowBlur = 6; ctx.strokeStyle = red; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, 16, 0, 7); ctx.stroke();
+      ctx.beginPath(); [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([dx, dy]) => { ctx.moveTo(cx + dx * 16, cy + dy * 16); ctx.lineTo(cx + dx * 21, cy + dy * 21); }); ctx.stroke(); ctx.shadowBlur = 0;
+      glowDot(cx, cy, 1.8, red);
     } else if (k === 'iron') {
       ctx.fillStyle = '#15191b'; const nw = 46, nh = 22;
       ctx.beginPath(); ctx.moveTo(cx - nw - 40, cy + 6); ctx.lineTo(cx - nw / 2 + 4, cy + 6); ctx.lineTo(cx - nw / 2 + 4, cy + 6 + nh * .3); ctx.arc(cx, cy + 6 + nh * .3, nw / 2 - 4, Math.PI, 0, true); ctx.lineTo(cx + nw / 2 - 4, cy + 6); ctx.lineTo(cx + nw + 40, cy + 6); ctx.lineTo(cx + nw + 40, cy + 6 + nh * 2.2); ctx.lineTo(cx - nw - 40, cy + 6 + nh * 2.2); ctx.fill();

@@ -389,12 +389,50 @@ const scopeMat = new THREE.ShaderMaterial({
 });
 const scopeScene = new THREE.Scene(), scopeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), scopeMat); q.frustumCulled = false; scopeScene.add(q); }
-function scopeXR() {
+// 이번 AR 프레임의 카메라 영상(GL 텍스처)과 시점 정보를 한 번만 받아요
+function xrCamInfo() {
   const frame = renderer.xr.getFrame(), ref = renderer.xr.getReferenceSpace();
   const view = frame?.getViewerPose(ref)?.views?.[0];
-  if (!view?.camera || typeof XRWebGLBinding === 'undefined') { scopeErr = '이 휴대폰은 AR 확대 미지원'; return; }
-  xrBinding ||= new XRWebGLBinding(xrSession, renderer.getContext());
-  const glTex = xrBinding.getCameraImage(view.camera);
+  if (!view) return null;
+  let glTex = null;
+  if (view.camera && typeof XRWebGLBinding !== 'undefined') {
+    try { xrBinding ||= new XRWebGLBinding(xrSession, renderer.getContext()); glTex = xrBinding.getCameraImage(view.camera); } catch { }
+  }
+  return { frame, view, glTex };
+}
+// 상대 인식용: 카메라 영상을 작은 그림으로 내려받아요 (사람 인식 모델이 읽어요)
+const grabCanvas = document.createElement('canvas'), grabCtx = grabCanvas.getContext('2d', { willReadFrequently: true });
+let grabRT = null, grabBuf = null, grabImg = null, grabT = 0, grabOk = null, grabN = 0;
+function grabXR(info) {
+  if (!info.glTex || performance.now() - grabT < 110) return;
+  const vw = info.view.camera.width, vh = info.view.camera.height, gw = 320, gh = Math.round(320 * vh / vw);
+  if (!grabRT || grabRT.width !== gw || grabRT.height !== gh) { grabRT?.dispose(); grabRT = new THREE.WebGLRenderTarget(gw, gh); grabBuf = new Uint8Array(gw * gh * 4); grabCanvas.width = gw; grabCanvas.height = gh; grabImg = grabCtx.createImageData(gw, gh); }
+  const target = renderer.getRenderTarget(), wasAuto = renderer.autoClear;
+  renderer.xr.enabled = false;
+  try {
+    const pr = renderer.properties.get(camTex); pr.__webglTexture = info.glTex; pr.__webglInit = true;
+    renderer.setRenderTarget(grabRT); renderer.autoClear = true; renderer.render(copyScene, scopeCam);
+    renderer.readRenderTargetPixels(grabRT, 0, 0, gw, gh, grabBuf);
+  } finally { renderer.xr.enabled = true; renderer.autoClear = wasAuto; renderer.setRenderTarget(target); }
+  const row = gw * 4, d = grabImg.data; let sum = 0;
+  for (let y = 0; y < gh; y++) d.set(grabBuf.subarray((gh - 1 - y) * row, (gh - y) * row), y * row); // 위아래 뒤집기
+  for (let i = 0; i < d.length; i += 4 * 97) sum += d[i] + d[i + 1] + d[i + 2];
+  grabCtx.putImageData(grabImg, 0, 0); grabT = performance.now(); grabN++;
+  if (sum > 50) grabOk = true; else if (grabN > 25 && grabOk === null) grabOk = false;
+}
+// 실제 거리: ARCore 깊이 정보를 24x32 칸으로 요약해 둬요
+const DGX = 24, DGY = 32, depthGrid = new Float32Array(DGX * DGY);
+let depthT = 0, depthOn = false;
+function depthXR(info) {
+  if (!depthOn || performance.now() - depthT < 150) return;
+  let di = null; try { di = info.frame.getDepthInformation(info.view); } catch { depthOn = false; return; }
+  if (!di) return;
+  for (let j = 0; j < DGY; j++) for (let i = 0; i < DGX; i++) { let v = 0; try { v = di.getDepthInMeters((i + .5) / DGX, (j + .5) / DGY); } catch { } depthGrid[j * DGX + i] = v; }
+  depthT = performance.now();
+}
+function scopeXR(info) {
+  if (!info?.view?.camera) { scopeErr = '이 휴대폰은 AR 확대 미지원'; return; }
+  const view = info.view, glTex = info.glTex;
   const target = renderer.getRenderTarget(), vw = view.camera.width, vh = view.camera.height;
   if (!scopeRT || scopeRT.width !== vw || scopeRT.height !== vh) { scopeRT?.dispose(); scopeRT = new THREE.WebGLRenderTarget(vw, vh); camRT?.dispose(); camRT = new THREE.WebGLRenderTarget(vw, vh); camRT.n = 0; }
   // 같은 자리, 같은 방향에서 화각만 배율만큼 좁힌 카메라
@@ -445,12 +483,30 @@ const View3D = {
   xrErr: '',
   get xr() { return xrOn; },
   get scopeErr() { return scopeErr; },
+  grabOn: false,
+  get grab() { return grabT && performance.now() - grabT < 400 ? grabCanvas : null; },
+  get grabOk() { return grabOk; },
+  get depthOn() { return depthOn; },
+  // 화면 비율 좌표(0~1) 상자 안의 실제 거리 중간값 (m). 깊이 정보가 없으면 null
+  depthIn(x0, y0, x1, y1) {
+    if (!depthOn || performance.now() - depthT > 600) return null;
+    const v = [];
+    for (let j = Math.max(0, Math.floor(y0 * DGY)); j <= Math.min(DGY - 1, Math.floor(y1 * DGY)); j++) for (let i = Math.max(0, Math.floor(x0 * DGX)); i <= Math.min(DGX - 1, Math.floor(x1 * DGX)); i++) { const d = depthGrid[j * DGX + i]; if (d > .2) v.push(d); }
+    if (v.length < 2) return null;
+    v.sort((a, b) => a - b); return v[Math.floor(v.length * .35)]; // 가까운 쪽(사람) 위주
+  },
+  endXR() { if (xrSession) try { xrSession.end(); } catch { } },
   // 버튼을 누른 바로 그 순간에 불러야 해요 (브라우저 규칙)
   startXR(onFrame, onEnd) {
     if (!xrOk) return Promise.resolve(false);
     const root = document.getElementById('s-game');
-    return navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local'], optionalFeatures: ['dom-overlay', 'camera-access'], domOverlay: { root } })
+    grabOk = null; grabN = 0; grabT = 0; depthT = 0;
+    return navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local'], optionalFeatures: ['dom-overlay', 'camera-access', 'depth-sensing'], domOverlay: { root }, depthSensing: { usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] } })
       .then(async ses => {
+        // 깊이 정보는 우리가 직접 읽어요. three.js가 GPU 방식으로 읽으려다 멈추지 않게 목록에서 숨겨요
+        const feats = ses.enabledFeatures || [];
+        depthOn = feats.includes('depth-sensing') && ses.depthUsage === 'cpu-optimized';
+        if (feats.includes('depth-sensing')) Object.defineProperty(ses, 'enabledFeatures', { get: () => feats.filter(f => f !== 'depth-sensing') });
         renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local');
         await renderer.xr.setSession(ses);
         xrSession = ses; xrOn = true; xrFrameCb = onFrame; root.classList.add('xr');
@@ -468,7 +524,7 @@ const View3D = {
   // 상대 머리 위 무기: 화면 위치 + 실제 크기(키 1.7m 또는 어깨 폭)로 거리를 재서 공간에 고정
   tagWeapon(id, w, sx, sy, size, snap) {
     const th = Math.tan(snap.fov * D2R / 2), pxPerM1 = snap.H / (2 * th); // 1m 거리에서 1m가 차지하는 화면 픽셀
-    const dist = THREE.MathUtils.clamp(size.h ? size.hm * pxPerM1 / size.h : size.wm * pxPerM1 / size.w, .8, 25);
+    const dist = THREE.MathUtils.clamp(size.d ? size.d : size.h ? size.hm * pxPerM1 / size.h : size.wm * pxPerM1 / size.w, .8, 25);
     const nx = (sx / snap.W) * 2 - 1, ny = 1 - (sy / snap.H) * 2;
     const dir = new THREE.Vector3(nx * th * snap.W / snap.H, ny * th, -1).normalize().applyQuaternion(snap.q);
     const head = snap.p.clone().addScaledVector(dir, dist / Math.max(.3, -new THREE.Vector3(nx * th * snap.W / snap.H, ny * th, -1).normalize().z));
@@ -583,7 +639,7 @@ const View3D = {
         held.position.x += -swingDir * s * .12 + padSX * .04 - .07 - Math.max(0, padSX) * .06; held.position.y += padSY * .05 - .02;
       }
       if (adsK > .001 && !melee) { // 조준: 총을 화면 가운데로 올려 눈높이에 맞춰요
-        const tx = 0, ty = -.115 + bob * .3 - rk * .1, tz = -.3 + kick * .025;
+        const tx = 0, ty = -.093 + bob * .3 - rk * .1, tz = -.3 + kick * .025;
         held.position.x += (tx - held.position.x) * adsK; held.position.y += (ty - held.position.y) * adsK; held.position.z += (tz - held.position.z) * adsK;
         held.rotation.x *= 1 - adsK * .6; held.rotation.y *= 1 - adsK; held.rotation.z *= 1 - adsK * .7;
       }
@@ -615,7 +671,7 @@ const View3D = {
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
     if (xrOn) {
-      try { renderer.render(scene, camera); if (adsK > .85 && SCOPE_R[adsKind]) scopeXR(); View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
+      try { renderer.render(scene, camera); const info = xrCamInfo(); if (info) { if (View3D.grabOn) { try { grabXR(info); } catch { } depthXR(info); } if (adsK > .85 && SCOPE_R[adsKind]) scopeXR(info); } View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
       catch (e) { View3D.dbg = 'XR 오류: ' + (e?.message || e); }
     } else if (PLAIN) renderer.render(scene, camera); else composer.render();
   },
