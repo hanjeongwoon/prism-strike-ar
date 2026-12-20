@@ -494,7 +494,7 @@ function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camer
 // ---------- AR 스코프 확대: 휴대폰 카메라 영상(camera-access)과 3D를 배율만큼 키워 스코프 원 안에 그려요 ----------
 const SCOPE_R = { scope: .46, rail: .46, acog: .34, xbow: .3 };
 const camTex = new THREE.Texture();
-let scopeGl = false, xrBinding = null, scopeRT = null, camRT = null, scopeErr = '', scopeMode = (() => { try { return localStorage.getItem('przm.scope') || 'test'; } catch { return 'test'; } })();
+let scopeGl = false, scopeOv = -1, scopeLum = -1, xrBinding = null, scopeRT = null, camRT = null, scopeErr = '', scopeMode = (() => { try { return localStorage.getItem('przm.scope') || 'test'; } catch { return 'test'; } })();
 // 카메라 영상이 안 오는 프레임이 있어서, 받을 때마다 복사해 두고 그 복사본을 써요 (깜빡임 방지)
 const copyMat = new THREE.ShaderMaterial({ uniforms: { src: { value: camTex } }, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D src;varying vec2 vUv;void main(){gl_FragColor=vec4(texture2D(src,vUv).rgb,1.);}', depthTest: false, depthWrite: false });
 const copyScene = new THREE.Scene(); { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat); q.frustumCulled = false; copyScene.add(q); }
@@ -570,6 +570,7 @@ function scopeXR(info) {
   const sub = renderer.xr.getCamera().cameras[0];
   zc.matrixWorld.copy(sub.matrixWorld); zc.matrixWorldInverse.copy(sub.matrixWorldInverse); zc.projectionMatrix.copy(sub.projectionMatrix);
   const e = zc.projectionMatrix.elements; for (const i of [0, 4, 8, 12, 1, 5, 9, 13]) e[i] *= scopeZ;
+  { const n = .6, f = 500; e[10] = -(f + n) / (f - n); e[14] = -2 * f * n / (f - n); } // 스코프 속에는 손에 든 무기·채찍 끈 같은 가까운 물건이 비치지 않게 (0.6m 안쪽은 잘라요)
   zc.projectionMatrixInverse.copy(zc.projectionMatrix).invert();
   const wasAuto = renderer.autoClear;
   renderer.xr.enabled = false;
@@ -586,6 +587,7 @@ function scopeXR(info) {
     const camSrc = scopeMode === 'direct' ? (glTex ? camTex : null) : camRT.n ? camRT.texture : null;
     if (!camSrc) return;
     renderer.setRenderTarget(scopeRT); renderer.autoClear = true; renderer.render(scene, zc);
+    if (camRT.n % 60 === 5) { const px = new Uint8Array(4); renderer.readRenderTargetPixels(scopeRT, vw >> 1, vh >> 1, 1, 1, px); scopeOv = px[3]; renderer.readRenderTargetPixels(camRT, vw >> 1, vh >> 1, 1, 1, px); scopeLum = px[0] + px[1] + px[2]; }
     renderer.setRenderTarget(target); renderer.autoClear = false;
     scopeMat.uniforms.ov.value = scopeRT.texture; scopeMat.uniforms.cam.value = camSrc; scopeMat.uniforms.z.value = scopeZ;
     scopeMat.uniforms.asp.value.set(W / H, 1); scopeMat.uniforms.R.value = SCOPE_R[adsKind] * Math.min(W, H) / H;
@@ -710,7 +712,7 @@ const View3D = {
   get fov() { return camera.fov; },
   get scopeErr() { return scopeErr; },
   get scopeMode() { return scopeMode; },
-  get scopeDbg() { return `${scopeMode} · 영상 ${scopeGl ? 'O' : 'X'} · 프레임 ${camRT?.n || 0}${scopeErr ? ' · ' + scopeErr : ''}`; },
+  get scopeDbg() { return `${scopeMode} · 영상 ${scopeGl ? 'O' : 'X'} · 프레임 ${camRT?.n || 0} · 덮개 ${scopeOv} · 밝기 ${scopeLum}${scopeErr ? ' · ' + scopeErr : ''}`; },
   // 확대 화면이 까맣게 나오는 휴대폰을 위해 방식을 손으로 바꿔요: 복사 → 직접 → 확대 끔
   cycleScope() { scopeMode = { test: 'direct', copy: 'direct', direct: 'off', off: 'copy' }[scopeMode] || 'copy'; if (camRT) camRT.n = 0; try { localStorage.setItem('przm.scope', scopeMode); } catch { } return scopeMode; },
   grabOn: false,
