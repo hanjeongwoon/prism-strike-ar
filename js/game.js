@@ -526,18 +526,25 @@ function resize() { DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H 
 addEventListener('resize', resize); resize();
 
 // ---------- 조준 (무기마다 다른 조준기) ----------
+// z: 확대 배율, name: 버튼에 보이는 조준기 이름. 조준 판정 크기는 연사 속도로 정해져요(adsK)
 const SIGHTS = {
-  iron: { z: 1.2, sp: .55, name: '가늠쇠' },
-  dot: { z: 1.45, sp: .4, name: '레드 도트' },
-  holo: { z: 1.3, sp: .45, name: '홀로그램' },
-  acog: { z: 2.2, sp: .22, name: '2배율' },
-  scope: { z: 4, sp: .05, name: '4배율 스코프' },
-  rail: { z: 6, sp: .03, name: '6배율 스코프' },
-  arc: { z: 1.25, sp: .6, name: '탄도 조준' },
-  bow: { z: 1.5, sp: .35, name: '핀 조준' },
+  pulse: { z: 1.45, name: '레드 도트' }, burst: { z: 1.35, name: '홀로그램' }, heavy: { z: 1.5, name: '튜브 도트' },
+  carbine: { z: 1.3, name: '오픈 리플렉스' }, scout: { z: 2.2, name: '2배율' }, smg: { z: 1.2, name: '미니 도트' },
+  pistol: { z: 1.15, name: '3도트 가늠쇠' }, revolver: { z: 1.15, name: '골드 비드' }, shotgun: { z: 1.1, name: '비드 조준' },
+  rail: { z: 6, name: '6배율 스코프' }, sniper: { z: 4, name: '4배율 스코프' }, minigun: { z: 1.15, name: '링 조준' },
+  launcher: { z: 1.25, name: '탄도 조준' }, shuriken: { z: 1.2, name: '삼각 조준' }, kunai: { z: 1.25, name: '다이아 조준' },
+  disc: { z: 1.2, name: '회전 조준' }, bow: { z: 1.5, name: '핀 조준' }, xbow: { z: 1.8, name: '석궁 스코프' },
+  flame: { z: 1.05, name: '화염 범위' }, freeze: { z: 1.2, name: '냉기 조준' }, tesla: { z: 1.15, name: '전기 조준' },
 };
-const SIGHT_OF = { pulse: 'dot', burst: 'holo', heavy: 'dot', carbine: 'holo', scout: 'acog', smg: 'holo', pistol: 'iron', revolver: 'iron', shotgun: 'iron', rail: 'rail', sniper: 'scope', minigun: 'holo', launcher: 'arc', shuriken: 'arc', kunai: 'arc', disc: 'arc', bow: 'bow', xbow: 'acog', flame: 'iron', freeze: 'dot', tesla: 'iron' };
-const sightOf = w => w && w.fire !== 'melee' ? SIGHT_OF[w.id] || 'iron' : null;
+// view3d가 쓰는 종류: 스코프처럼 화면을 확대해 덮는 조준기
+const SIGHT_KIND = { sniper: 'scope', rail: 'rail', scout: 'acog', xbow: 'xbow' };
+// 연사가 빠를수록 조준점이 작아져 맞추기 어렵고, 느릴수록 넉넉해요 (화면 짧은 변 대비 반지름)
+function adsK(w) {
+  if (w.fire === 'beam') return { flame: .06, freeze: .03, tesla: .045 }[w.id] || .04;
+  const r = w.fire === 'charge' ? 40 : w.rate || 300, u = clamp(Math.log(r / 60) / Math.log(1000 / 60), 0, 1);
+  return .045 - u * .034;
+}
+const sightOf = w => w && w.fire !== 'melee' && SIGHTS[w.id] ? w.id : null;
 
 const Game = {
   on: false, live: false, kind: null, stream: null, noCam: false, model: null, modelP: null,
@@ -688,7 +695,7 @@ const Game = {
   },
   vmap() { const vw = this.srcW || video.videoWidth || W, vh = this.srcH || video.videoHeight || H, z = V3()?.zoom || 1, s0 = Math.max(W / vw, H / vh), s = s0 * z; return { s, ox: W / 2 - vw * s / 2, oy: H / 2 - vh * s / 2, vh }; },
   aimPerson(w) {
-    const m = this.vmap(), cx = W / 2, cy = H / 2, tol = this.spr(w) * Math.min(W, H) * 1.5 + 6;
+    const m = this.vmap(), cx = W / 2, cy = H / 2, tol = this.aimTol(w, 6);
     let best = null;
     for (const p of this.persons) {
       if (now() - p.t > 600) continue;
@@ -829,7 +836,7 @@ const Game = {
   aimDrone(w) {
     // 근접무기는 조준점에 딱 맞추지 않아도 화면 가운데 넓은 범위 안이면 베어져요
     const melee = w.fire === 'melee', v3 = V3();
-    let best = null; const tol = melee ? Math.min(W, H) * .3 : this.spr(w) * Math.min(W, H) * 1.5 + 4;
+    let best = null; const tol = melee ? Math.min(W, H) * .3 : this.aimTol(w, 4);
     for (const d of this.drones) {
       if (d.dead) continue;
       const p = this.proj(d.yaw, d.pitch, d.dist, d.size);
@@ -918,23 +925,25 @@ const Game = {
     }
     if (w.mag && s.ammo <= 0 && !s.reloadEnd && !buff && w.fire !== 'beam') this.reload();
   },
-  spr(w) { const k = sightOf(w); return w.spread * (this.ads && k ? SIGHTS[k].sp : 1); },
+  spr(w) { return w.spread; },
+  aimTol(w, pad) { return this.ads && sightOf(w) ? adsK(w) * Math.min(W, H) + 3 : this.spr(w) * Math.min(W, H) * 1.5 + pad; },
   setAds(on) {
     const k = sightOf(this.cur()?.w); on = !!on && !!k && this.on;
     this.ads = on; this.adsT = now();
     $('#b-aim').classList.toggle('on', on); $('#xh').classList.toggle('ads', on);
-    V3()?.aim(on ? k : null, on ? SIGHTS[k].z : 1);
+    V3()?.aim(on ? SIGHT_KIND[k] || k : null, on ? SIGHTS[k].z : 1);
     if (on) buzz(8);
-    if (on && V3w()?.xr && ['scope', 'rail', 'acog'].includes(k)) setTimeout(() => { const e = V3w()?.scopeErr; if (this.ads && e) toast('스코프 확대를 못 했어요: ' + e, 4000); }, 600);
+    if (on && V3w()?.xr && SIGHT_KIND[k]) setTimeout(() => { const e = V3w()?.scopeErr; if (this.ads && e) toast('스코프 확대를 못 했어요: ' + e, 4000); }, 600);
   },
   blocked(dist) {
-    const v = V3w(); if (!v?.xr || !v.depthOn) return 0;
-    const d = v.depthIn(.48, .48, .52, .52);
+    const v = V3w(); if (!v?.xr) return 0;
+    const d = v.surfaceD ? v.surfaceD() : v.depthIn(.48, .48, .52, .52);
     return d && d < dist - .5 && d < dist * .85 ? d : 0;
   },
   reach(w) { return w.fire === 'melee' && this.kind === 'solo' ? w.range * 1.5 : w.range; },
   target(w) { return this.kind === 'solo' ? this.aimDrone(w) : this.aimPerson(w); },
   shoot(s, t) {
+    this.lastShotT = now();
     const w = s.w; s.last = t;
     if (w.mag && t >= this.buffUntil) s.ammo = Math.max(0, s.ammo - 1);
     buzz(w.fire === 'melee' ? 35 : w.fire === 'charge' || w.dmg >= 40 ? 45 : w.fire === 'throw' ? 20 : 12);
@@ -946,7 +955,8 @@ const Game = {
     const v = V3();
     // 장애물: AR 깊이 측정으로 조준점 바로 앞에 벽·물건이 있으면 막혀요 (던진 무기는 거기서 부딪혀요)
     const wall = this.blocked(inRange ? tg.dist : w.fire === 'throw' ? Math.min(w.range, 12) : 40);
-    const reachD = wall || (inRange ? tg.dist : w.fire === 'throw' ? (w.id === 'disc' ? w.range : 12) : 40);
+    const surf = w.fire === 'throw' && V3w()?.xr ? V3w().surfaceD?.() : null; // 아무도 안 맞으면 실제 벽·바닥까지만 날아가요
+    const reachD = wall || (inRange ? tg.dist : w.fire === 'throw' ? (surf ? clamp(surf, .8, w.range) : Math.min(w.range, w.id === 'disc' ? 8 : 12)) : 40);
     if (v) { if (w.fire === 'melee') v.melee(w, this.swingDir); else if (w.fire === 'throw') v.throwIt(w, reachD, reachD / w.speed * 1000); else v.fire(w, reachD); }
     if (w.id === 'disc') { const outMs = Math.max(250, reachD / w.speed * 1000); s.reloadEnd = now() + outMs * 2.1 + 120; } // 원반이 돌아와야 다시 던져요
     else if (w.fire === 'melee') this.fx.push({ k: 'slash', t, life: 220, c: w.color, dir: Math.random() < .5 ? 1 : -1 });
@@ -1052,61 +1062,138 @@ const Game = {
     if (this.ads) this.drawSight(t);
   },
   drawSight(t) {
-    const k = sightOf(this.cur()?.w); if (!k) return;
-    const a = Math.min(1, (t - this.adsT) / 160), cx = W / 2, cy = H / 2, m = Math.min(W, H), red = '#ff3b30';
-    ctx.save(); ctx.globalAlpha = a; ctx.lineCap = 'round';
+    const w = this.cur()?.w, id = sightOf(w); if (!id) return;
+    const a = Math.min(1, (t - this.adsT) / 160), cx = W / 2, cy = H / 2, m = Math.min(W, H), red = '#ff3b30', grn = '#5bff8a';
+    const T = adsK(w) * m; // 이 원 안에 들어와야 맞아요: 연사가 빠를수록 작아요
+    const fire = performance.now() - (this.lastShotT || 0), kickY = fire < 120 ? (1 - fire / 120) * 5 : 0; // 쏠 때 살짝 튀어요
+    ctx.save(); ctx.globalAlpha = a; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const glowDot = (x, y, r, c) => { ctx.shadowColor = c; ctx.shadowBlur = 8; ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.shadowBlur = 0; };
+    const glowLine = (c, lw, fn) => { ctx.shadowColor = c; ctx.shadowBlur = 6; ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.beginPath(); fn(); ctx.stroke(); ctx.shadowBlur = 0; };
     const mask = (R, alpha) => { ctx.fillStyle = `rgba(0,0,0,${alpha})`; ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.moveTo(cx + R, cy); ctx.arc(cx, cy, R, 0, Math.PI * 2, true); ctx.closePath(); ctx.fill('evenodd'); };
-    if (k === 'scope' || k === 'rail') {
+    const lens = (R) => { ctx.fillStyle = 'rgba(120,200,255,.06)'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill(); const lg = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R); lg.addColorStop(0, 'rgba(255,255,255,.12)'); lg.addColorStop(.4, 'rgba(255,255,255,0)'); ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill(); };
+    const body = '#16191b', body2 = '#2b3135';
+    ctx.translate(0, kickY);
+    if (id === 'sniper' || id === 'rail') {
       const R = m * .46; mask(R, 1);
       const g = ctx.createRadialGradient(cx, cy, R * .75, cx, cy, R); g.addColorStop(0, '#0000'); g.addColorStop(1, '#000d'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#000'; ctx.lineWidth = 6; ctx.beginPath();
-      [[-1, 0], [1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { ctx.moveTo(cx + dx * R, cy + dy * R); ctx.lineTo(cx + dx * R * .42, cy + dy * R * .42); }); ctx.stroke();
-      ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
-      ctx.fillStyle = '#000'; for (let i = 1; i <= 4; i++) [[i, 0], [-i, 0], [0, i], [0, -i]].forEach(([dx, dy]) => { ctx.beginPath(); ctx.arc(cx + dx * R * .09, cy + dy * R * .09, 2.2, 0, 7); ctx.fill(); });
-      if (k === 'rail') { ctx.strokeStyle = '#34d1ff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R * .12, 0, 7); ctx.stroke(); }
-      glowDot(cx, cy, 2.2, red);
-    } else if (k === 'acog') {
-      const R = m * .34; mask(R, .92);
+      if (id === 'sniper') { // 밀도트 저격 십자선: 굵은 바깥 기둥 + 가는 안쪽 선 + 눈금 점
+        ctx.strokeStyle = '#000'; ctx.lineWidth = 6; ctx.beginPath();
+        [[-1, 0], [1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { ctx.moveTo(cx + dx * R, cy + dy * R); ctx.lineTo(cx + dx * R * .42, cy + dy * R * .42); }); ctx.stroke();
+        ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+        ctx.fillStyle = '#000'; for (let i = 1; i <= 4; i++) [[i, 0], [-i, 0], [0, i], [0, -i]].forEach(([dx, dy]) => { ctx.beginPath(); ctx.arc(cx + dx * R * .09, cy + dy * R * .09, 2.2, 0, 7); ctx.fill(); });
+        glowDot(cx, cy, 2, red);
+      } else { // 레일건: 전자식 조준경, 하늘색 원형 눈금과 충전 게이지
+        ctx.strokeStyle = '#34d1ff'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx - T * 1.6, cy); ctx.moveTo(cx + T * 1.6, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy + T * 1.6); ctx.lineTo(cx, cy + R); ctx.stroke();
+        for (let i = 0; i < 36; i++) { const an = i / 36 * Math.PI * 2, r0 = R * (i % 3 ? .62 : .58); ctx.beginPath(); ctx.moveTo(cx + Math.cos(an) * r0, cy + Math.sin(an) * r0); ctx.lineTo(cx + Math.cos(an) * R * .65, cy + Math.sin(an) * R * .65); ctx.stroke(); }
+        const ck = clamp(this.chargeK || 0, 0, 1); glowLine('#34d1ff', 3, () => ctx.arc(cx, cy, R * .5, -Math.PI / 2, -Math.PI / 2 + ck * Math.PI * 2));
+        glowLine('#b4f0ff', 1.5, () => ctx.arc(cx, cy, T, 0, 7)); glowDot(cx, cy, 1.6, '#b4f0ff');
+      }
+    } else if (id === 'scout' || id === 'xbow') {
+      const R = m * (id === 'xbow' ? .3 : .34); mask(R, .92);
       ctx.strokeStyle = '#111'; ctx.lineWidth = 10; ctx.beginPath(); ctx.arc(cx, cy, R + 4, 0, 7); ctx.stroke();
-      ctx.strokeStyle = '#000c'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx - 14, cy); ctx.moveTo(cx + 14, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy + 16); ctx.lineTo(cx, cy + R); ctx.stroke();
-      for (let i = 1; i <= 4; i++) { const y = cy + 16 + i * R * .14, hw = 10 - i * 1.6; ctx.beginPath(); ctx.moveTo(cx - hw, y); ctx.lineTo(cx + hw, y); ctx.stroke(); }
-      ctx.shadowColor = red; ctx.shadowBlur = 8; ctx.strokeStyle = red; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(cx - 9, cy + 9); ctx.lineTo(cx, cy); ctx.lineTo(cx + 9, cy + 9); ctx.stroke(); ctx.shadowBlur = 0;
-    } else if (k === 'dot') {
-      // 실제 소형 도트 사이트: 작은 렌즈 + 얇은 몸통 + 총에 붙는 받침
-      const R = m * .075, mb = R + 4;
-      ctx.fillStyle = '#16191b'; ctx.beginPath(); ctx.moveTo(cx - R * .9, cy + mb - 2); ctx.lineTo(cx + R * .9, cy + mb - 2); ctx.lineTo(cx + R * 1.15, cy + mb + 16); ctx.lineTo(cx - R * 1.15, cy + mb + 16); ctx.fill();
-      ctx.fillStyle = '#2b3135'; ctx.fillRect(cx - R * 1.15, cy + mb + 12, R * 2.3, 4);
-      ctx.fillStyle = 'rgba(120,200,255,.07)'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-      const lg = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R); lg.addColorStop(0, 'rgba(255,255,255,.12)'); lg.addColorStop(.4, 'rgba(255,255,255,0)'); ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-      ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(cx, cy, R + 2.5, 0, 7); ctx.stroke();
-      ctx.strokeStyle = '#4a5358'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R + 5, 0, 7); ctx.stroke();
-      ctx.fillStyle = '#1b1f22'; ctx.fillRect(cx + R + 3, cy - 5, 5, 10); // 밝기 조절 다이얼
-      glowDot(cx, cy, 1.8, red);
-    } else if (k === 'holo') {
-      // 홀로그램 사이트: 네모난 창 + 큰 원과 가운데 점, 아래에 배터리 몸통
-      const w = m * .2, h = m * .14;
-      ctx.fillStyle = 'rgba(120,200,255,.06)'; ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
-      ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 5; ctx.strokeRect(cx - w / 2 - 2.5, cy - h / 2 - 2.5, w + 5, h + 5);
-      ctx.fillStyle = '#1b1f22'; ctx.beginPath(); ctx.moveTo(cx - w / 2 - 5, cy - h / 2 - 5); ctx.lineTo(cx - w / 2 + 4, cy - h / 2 - 12); ctx.lineTo(cx + w / 2 - 4, cy - h / 2 - 12); ctx.lineTo(cx + w / 2 + 5, cy - h / 2 - 5); ctx.fill(); // 위 보호대
-      ctx.fillRect(cx - w / 2 - 5, cy + h / 2 + 2, w + 10, 18); ctx.fillStyle = '#2b3135'; ctx.fillRect(cx - w / 2 - 5, cy + h / 2 + 16, w + 10, 4);
-      ctx.shadowColor = red; ctx.shadowBlur = 6; ctx.strokeStyle = red; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, 16, 0, 7); ctx.stroke();
-      ctx.beginPath(); [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([dx, dy]) => { ctx.moveTo(cx + dx * 16, cy + dy * 16); ctx.lineTo(cx + dx * 21, cy + dy * 21); }); ctx.stroke(); ctx.shadowBlur = 0;
-      glowDot(cx, cy, 1.8, red);
-    } else if (k === 'iron') {
-      ctx.fillStyle = '#15191b'; const nw = 46, nh = 22;
-      ctx.beginPath(); ctx.moveTo(cx - nw - 40, cy + 6); ctx.lineTo(cx - nw / 2 + 4, cy + 6); ctx.lineTo(cx - nw / 2 + 4, cy + 6 + nh * .3); ctx.arc(cx, cy + 6 + nh * .3, nw / 2 - 4, Math.PI, 0, true); ctx.lineTo(cx + nw / 2 - 4, cy + 6); ctx.lineTo(cx + nw + 40, cy + 6); ctx.lineTo(cx + nw + 40, cy + 6 + nh * 2.2); ctx.lineTo(cx - nw - 40, cy + 6 + nh * 2.2); ctx.fill();
-      ctx.fillStyle = '#1d2326'; ctx.fillRect(cx - 3, cy + 1, 6, nh + 14);
-      glowDot(cx, cy + 2, 2.5, '#5bff8a'); glowDot(cx - nw / 2 - 6, cy + 14, 2.2, '#5bff8a'); glowDot(cx + nw / 2 + 6, cy + 14, 2.2, '#5bff8a');
-    } else if (k === 'arc') {
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 26, cy); ctx.lineTo(cx - 8, cy); ctx.moveTo(cx + 8, cy); ctx.lineTo(cx + 26, cy); ctx.moveTo(cx, cy + 8); ctx.lineTo(cx, cy + m * .22); ctx.stroke();
+      if (id === 'scout') { // 2배율 프리즘: 빨간 갈매기 + 아래 탄도 눈금
+        ctx.strokeStyle = '#000c'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx - 14, cy); ctx.moveTo(cx + 14, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy + 16); ctx.lineTo(cx, cy + R); ctx.stroke();
+        for (let i = 1; i <= 4; i++) { const y = cy + 16 + i * R * .14, hw = 10 - i * 1.6; ctx.beginPath(); ctx.moveTo(cx - hw, y); ctx.lineTo(cx + hw, y); ctx.stroke(); }
+        glowLine(red, 2.5, () => { ctx.moveTo(cx - T * .9, cy + T * .9); ctx.lineTo(cx, cy); ctx.lineTo(cx + T * .9, cy + T * .9); });
+      } else { // 석궁 스코프: 거리별로 겹친 갈매기 표시
+        ctx.strokeStyle = '#000c'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx - T * 1.4, cy); ctx.moveTo(cx + T * 1.4, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy - T * 1.4); ctx.stroke();
+        ctx.font = '700 10px sans-serif'; ctx.fillStyle = '#000c'; ctx.textAlign = 'left';
+        [0, 1, 2, 3].forEach(i => { const y = cy + i * T * 1.3, hw = T * (1 - i * .15); ctx.strokeStyle = i ? '#000c' : red; ctx.lineWidth = i ? 1.5 : 2.2; ctx.beginPath(); ctx.moveTo(cx - hw, y + hw * .6); ctx.lineTo(cx, y); ctx.lineTo(cx + hw, y + hw * .6); ctx.stroke(); if (i) ctx.fillText((i * 10 + 10) + '', cx + hw + 4, y + 6); });
+      }
+    } else if (id === 'pulse' || id === 'heavy' || id === 'smg') {
+      if (id === 'pulse') { // 소형 레드 도트
+        const R = m * .075, mb = R + 4;
+        ctx.fillStyle = body; ctx.beginPath(); ctx.moveTo(cx - R * .9, cy + mb - 2); ctx.lineTo(cx + R * .9, cy + mb - 2); ctx.lineTo(cx + R * 1.15, cy + mb + 16); ctx.lineTo(cx - R * 1.15, cy + mb + 16); ctx.fill();
+        ctx.fillStyle = body2; ctx.fillRect(cx - R * 1.15, cy + mb + 12, R * 2.3, 4); lens(R);
+        ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(cx, cy, R + 2.5, 0, 7); ctx.stroke();
+        ctx.strokeStyle = '#4a5358'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R + 5, 0, 7); ctx.stroke();
+        ctx.fillStyle = '#1b1f22'; ctx.fillRect(cx + R + 3, cy - 5, 5, 10);
+        glowDot(cx, cy, Math.max(1.4, T * .3), red);
+      } else if (id === 'heavy') { // 긴 튜브형 도트: 두꺼운 원통 테두리, 초록 점
+        const R = m * .09;
+        ctx.strokeStyle = '#121517'; ctx.lineWidth = 12; ctx.beginPath(); ctx.arc(cx, cy, R + 6, 0, 7); ctx.stroke();
+        ctx.strokeStyle = '#262c30'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, cy, R + 1, 0, 7); ctx.stroke(); lens(R);
+        ctx.fillStyle = '#121517'; ctx.fillRect(cx - R * .5, cy + R + 10, R, 18); ctx.fillRect(cx + R + 10, cy - 7, 8, 14); ctx.fillRect(cx - 7, cy - R - 18, 14, 8); // 받침, 다이얼
+        glowDot(cx, cy, Math.max(1.6, T * .3), grn);
+      } else { // SMG 미니 도트(RMR): 작고 각진 판, 점이 아주 작아요
+        const w2 = m * .11, h2 = m * .08;
+        ctx.fillStyle = body; ctx.beginPath(); ctx.moveTo(cx - w2, cy + h2); ctx.lineTo(cx - w2 * .8, cy - h2); ctx.lineTo(cx + w2 * .8, cy - h2); ctx.lineTo(cx + w2, cy + h2); ctx.lineTo(cx + w2, cy + h2 + 10); ctx.lineTo(cx - w2, cy + h2 + 10); ctx.closePath();
+        ctx.moveTo(cx + w2 * .72, cy - h2 + 5); ctx.lineTo(cx - w2 * .72, cy - h2 + 5); ctx.lineTo(cx - w2 * .86, cy + h2 - 4); ctx.lineTo(cx + w2 * .86, cy + h2 - 4); ctx.closePath(); ctx.fill('evenodd');
+        ctx.fillStyle = 'rgba(255,160,90,.06)'; ctx.fillRect(cx - w2 * .8, cy - h2 + 5, w2 * 1.6, h2 * 2 - 9);
+        glowDot(cx, cy, Math.max(1.1, T * .28), '#ff4dff');
+      }
+    } else if (id === 'burst' || id === 'carbine' || id === 'minigun') {
+      if (id === 'burst') { // 홀로그램: 네모 창 + 원과 점
+        const w2 = m * .2, h2 = m * .14;
+        ctx.fillStyle = 'rgba(120,200,255,.06)'; ctx.fillRect(cx - w2 / 2, cy - h2 / 2, w2, h2);
+        ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 5; ctx.strokeRect(cx - w2 / 2 - 2.5, cy - h2 / 2 - 2.5, w2 + 5, h2 + 5);
+        ctx.fillStyle = '#1b1f22'; ctx.beginPath(); ctx.moveTo(cx - w2 / 2 - 5, cy - h2 / 2 - 5); ctx.lineTo(cx - w2 / 2 + 4, cy - h2 / 2 - 12); ctx.lineTo(cx + w2 / 2 - 4, cy - h2 / 2 - 12); ctx.lineTo(cx + w2 / 2 + 5, cy - h2 / 2 - 5); ctx.fill();
+        ctx.fillRect(cx - w2 / 2 - 5, cy + h2 / 2 + 2, w2 + 10, 18); ctx.fillStyle = body2; ctx.fillRect(cx - w2 / 2 - 5, cy + h2 / 2 + 16, w2 + 10, 4);
+        glowLine(red, 1.5, () => { ctx.arc(cx, cy, T * 2.2, 0, 7); });
+        glowLine(red, 1.5, () => [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([dx, dy]) => { ctx.moveTo(cx + dx * T * 2.2, cy + dy * T * 2.2); ctx.lineTo(cx + dx * T * 2.9, cy + dy * T * 2.9); }));
+        glowDot(cx, cy, Math.max(1.3, T * .25), red);
+      } else if (id === 'carbine') { // 오픈 리플렉스: 기울어진 창 하나 + 갈매기
+        const w2 = m * .12, h2 = m * .1;
+        ctx.fillStyle = 'rgba(255,220,120,.07)'; ctx.beginPath(); ctx.moveTo(cx - w2, cy + h2); ctx.quadraticCurveTo(cx - w2, cy - h2 * 1.1, cx, cy - h2 * 1.15); ctx.quadraticCurveTo(cx + w2, cy - h2 * 1.1, cx + w2, cy + h2); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#1b1f22'; ctx.lineWidth = 4; ctx.stroke();
+        ctx.fillStyle = body; ctx.fillRect(cx - w2 - 4, cy + h2, w2 * 2 + 8, 12); ctx.fillStyle = body2; ctx.fillRect(cx - w2 - 4, cy + h2 + 9, w2 * 2 + 8, 3);
+        glowLine('#ffb020', 2, () => { ctx.moveTo(cx - T, cy + T * .8); ctx.lineTo(cx, cy); ctx.lineTo(cx + T, cy + T * .8); });
+      } else { // 미니건: 굵은 링 + 아주 작은 점, 쏠 때 흔들려요
+        const sh = fire < 200 ? (Math.random() - .5) * 3 : 0; ctx.translate(sh, sh);
+        glowLine('#ffd23d', 2.5, () => ctx.arc(cx, cy, T * 3, 0, 7));
+        glowLine('#ffd23d', 2, () => [0, 1, 2, 3].forEach(i => { const an = i * Math.PI / 2 + Math.PI / 4; ctx.moveTo(cx + Math.cos(an) * T * 3, cy + Math.sin(an) * T * 3); ctx.lineTo(cx + Math.cos(an) * T * 4, cy + Math.sin(an) * T * 4); }));
+        glowDot(cx, cy, Math.max(1, T * .3), '#ffd23d');
+      }
+    } else if (id === 'pistol' || id === 'revolver' || id === 'shotgun') {
+      // 실제 권총처럼 작은 가늠자(뒤) + 가늠쇠(앞). 앞 기둥 위끝이 조준점이에요
+      const by = cy + 30; // 총 몸통 윗면
+      if (id === 'pistol') { // 3도트: 뒤 가늠자 홈 양쪽에 점 2개, 앞 가늠쇠에 점 1개
+        const gap = Math.max(5, T * 1.1), pw = Math.max(3, T * .8), rw = 15, rh = 12;
+        ctx.fillStyle = body; ctx.fillRect(cx - gap - rw, cy + 2, rw, by - cy + rh - 2); ctx.fillRect(cx + gap, cy + 2, rw, by - cy + rh - 2);
+        ctx.fillRect(cx - gap - rw - 8, by, (gap + rw + 8) * 2, rh);
+        ctx.fillStyle = '#20262a'; ctx.fillRect(cx - pw / 2, cy, pw, by - cy);
+        glowDot(cx, cy + 3, Math.max(1.2, pw * .32), grn); glowDot(cx - gap - rw / 2, cy + 6, 1.8, grn); glowDot(cx + gap + rw / 2, cy + 6, 1.8, grn);
+      } else if (id === 'revolver') { // U자 홈 가늠자 + 금색 구슬 가늠쇠
+        const gap = Math.max(6, T * 1.2), rw = 18, rh = 12, br = Math.max(2.2, T * .35);
+        ctx.fillStyle = body; ctx.beginPath(); ctx.moveTo(cx - gap - rw, cy + 4); ctx.lineTo(cx - gap, cy + 4); ctx.arc(cx, cy + 4, gap, Math.PI, 0, true); ctx.lineTo(cx + gap + rw, cy + 4); ctx.lineTo(cx + gap + rw, by + rh); ctx.lineTo(cx - gap - rw, by + rh); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#20262a'; ctx.fillRect(cx - br * .5, cy + br, br, by - cy);
+        const g2 = ctx.createRadialGradient(cx - br * .3, cy - br * .3, 0, cx, cy, br); g2.addColorStop(0, '#fff6c8'); g2.addColorStop(.5, '#e8b84a'); g2.addColorStop(1, '#8a6418'); ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(cx, cy + br * .4, br, 0, 7); ctx.fill();
+      } else { // 샷건: 총열 위 환기 리브 + 앞 구슬, 탄이 퍼지는 넓은 원
+        ctx.fillStyle = body; ctx.beginPath(); ctx.moveTo(cx - 3, cy + 3); ctx.lineTo(cx + 3, cy + 3); ctx.lineTo(cx + 26, H); ctx.lineTo(cx - 26, H); ctx.fill();
+        ctx.strokeStyle = '#2b3135'; ctx.lineWidth = 1; ctx.beginPath(); for (let i = 1; i < 10; i++) { const y = cy + 3 + i * i * 4.5, hw = 3 + (y - cy) * .045; ctx.moveTo(cx - hw, y); ctx.lineTo(cx + hw, y); } ctx.stroke();
+        glowDot(cx, cy + 2, 3, '#ff9a3d');
+        ctx.setLineDash([3, 5]); ctx.strokeStyle = '#ffffff55'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, T, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      }
+    } else if (id === 'launcher') { // 탄도 사다리
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 26, cy); ctx.lineTo(cx - T, cy); ctx.moveTo(cx + T, cy); ctx.lineTo(cx + 26, cy); ctx.moveTo(cx, cy + T); ctx.lineTo(cx, cy + m * .22); ctx.stroke();
       ctx.font = '700 11px "Noto Sans KR",sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
       [5, 10, 20, 30].forEach((d, i) => { const y = cy + (i + 1) * m * .05; ctx.beginPath(); ctx.moveTo(cx - 9 + i, y); ctx.lineTo(cx + 9 - i, y); ctx.stroke(); ctx.fillText(d + 'm', cx + 14, y + 4); });
-      glowDot(cx, cy, 2.5, this.cur().w.color);
-    } else if (k === 'bow') {
+      ctx.strokeStyle = w.color; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, T, 0, 7); ctx.stroke(); glowDot(cx, cy, 2, w.color);
+    } else if (id === 'shuriken') { // 회전하는 삼각형
+      ctx.translate(cx, cy); ctx.rotate(t / 900);
+      glowLine(w.color, 1.8, () => { for (let i = 0; i <= 3; i++) { const an = -Math.PI / 2 + i * Math.PI * 2 / 3; ctx.lineTo(Math.cos(an) * T * 1.8, Math.sin(an) * T * 1.8); } });
+      ctx.rotate(-t / 900); glowDot(0, 0, Math.max(1.4, T * .25), w.color);
+    } else if (id === 'kunai') { // 세로로 긴 다이아몬드
+      glowLine(w.color, 1.8, () => { ctx.moveTo(cx, cy - T * 2); ctx.lineTo(cx + T * .9, cy); ctx.lineTo(cx, cy + T * 2); ctx.lineTo(cx - T * .9, cy); ctx.closePath(); });
+      glowLine(w.color, 1.2, () => { ctx.moveTo(cx, cy + T * 2.4); ctx.lineTo(cx, cy + T * 3.4); });
+      glowDot(cx, cy, Math.max(1.4, T * .22), w.color);
+    } else if (id === 'disc') { // 원과 돌아오는 화살표
+      glowLine(w.color, 1.8, () => ctx.arc(cx, cy, T, .3, Math.PI * 2 - .3));
+      const an = Math.PI * 2 - .3; ctx.fillStyle = w.color; ctx.beginPath(); ctx.moveTo(cx + Math.cos(an) * T + 5, cy + Math.sin(an) * T + 1); ctx.lineTo(cx + Math.cos(an) * T - 3, cy + Math.sin(an) * T - 6); ctx.lineTo(cx + Math.cos(an) * T - 3, cy + Math.sin(an) * T + 6); ctx.fill();
+      glowDot(cx, cy, 2, w.color);
+    } else if (id === 'bow') { // 핀 조준: 원형 핀 가드 + 거리별 색 핀
       ctx.strokeStyle = '#ddd'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy + 16, 34, 0, 7); ctx.stroke();
-      ctx.strokeStyle = '#ddd8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx + 34, cy + 16); ctx.lineTo(cx + 10, cy + 16); ctx.stroke();
-      [['#5bff8a', 0], ['#ffd23d', 14], ['#ff5a47', 28]].forEach(([c, dy]) => { ctx.fillStyle = '#ddd8'; ctx.fillRect(cx + 4, cy + dy - 1, 30, 2); glowDot(cx, cy + dy, 3, c); });
+      [['#5bff8a', 0], ['#ffd23d', 14], ['#ff5a47', 28]].forEach(([c, dy]) => { ctx.fillStyle = '#ddd8'; ctx.fillRect(cx + 4, cy + dy - 1, 30, 2); glowDot(cx, cy + dy, dy ? 2.5 : Math.max(2.5, T * .35), c); });
+    } else if (id === 'flame') { // 화염 범위: 넓은 괄호 네 모서리
+      const r = T; glowLine('#ff7a1a', 2.5, () => [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([dx, dy]) => { ctx.moveTo(cx + dx * r, cy + dy * r * .45); ctx.lineTo(cx + dx * r, cy + dy * r); ctx.lineTo(cx + dx * r * .55, cy + dy * r); }));
+      ctx.fillStyle = '#ff7a1a33'; ctx.beginPath(); ctx.arc(cx, cy, 3, 0, 7); ctx.fill();
+    } else if (id === 'freeze') { // 눈꽃
+      glowLine('#8fe8ff', 1.6, () => { for (let i = 0; i < 6; i++) { const an = i * Math.PI / 3, c = Math.cos(an), s2 = Math.sin(an); ctx.moveTo(cx + c * T * .35, cy + s2 * T * .35); ctx.lineTo(cx + c * T * 1.6, cy + s2 * T * 1.6); const bx = cx + c * T * 1.1, by2 = cy + s2 * T * 1.1; [-1, 1].forEach(sg => { const a2 = an + sg * .6; ctx.moveTo(bx, by2); ctx.lineTo(bx + Math.cos(a2) * T * .4, by2 + Math.sin(a2) * T * .4); }); } });
+      glowDot(cx, cy, 1.8, '#dffaff');
+    } else if (id === 'tesla') { // 육각형 + 지지직 번쩍임
+      glowLine('#c9a6ff', 1.8, () => { for (let i = 0; i <= 6; i++) { const an = i * Math.PI / 3 + Math.PI / 6; ctx.lineTo(cx + Math.cos(an) * T, cy + Math.sin(an) * T); } });
+      if (Math.random() < .3) glowLine('#e9dcff', 1, () => { const an = Math.random() * 6.28; ctx.moveTo(cx + Math.cos(an) * T, cy + Math.sin(an) * T); ctx.lineTo(cx + Math.cos(an + .3) * T * 1.4, cy + Math.sin(an + .3) * T * 1.4); });
+      glowDot(cx, cy, 1.8, '#c9a6ff');
     }
     ctx.restore();
   },
@@ -1186,7 +1273,7 @@ const Game = {
     if (s?.held && w.fire === 'charge') { ch.style.display = 'block'; ch.firstChild.style.width = Math.min(100, (t - s.held) / (w.charge * (t < this.buffUntil ? .5 : 1)) * 100) + '%'; }
     else if (s?.w.spin && this.trig) { ch.style.display = 'block'; ch.firstChild.style.width = s.spin / s.w.spin * 100 + '%'; }
     else ch.style.display = 'none';
-    const v3 = V3(); if (v3) { v3.charge(s?.held && w.fire === 'charge' ? Math.min(1, (t - s.held) / w.charge) : 0); v3.spin(s?.w.spin ? s.spin / s.w.spin : 0); }
+    this.chargeK = s?.held && w.fire === 'charge' ? Math.min(1, (t - s.held) / w.charge) : 0; const v3 = V3(); if (v3) { v3.charge(this.chargeK); v3.spin(s?.w.spin ? s.spin / s.w.spin : 0); }
     const bn = $('#banner');
     if (!this.live && this.cdEnd) { const n = Math.ceil((this.cdEnd - t) / 1000); this.banner = n > 0 ? String(n) : ''; this.bannerUntil = t + 100; this.bannerSub = ''; }
     const btxt = t < this.bannerUntil ? this.banner + '|' + (this.bannerSub || '') : '';

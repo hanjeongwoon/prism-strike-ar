@@ -145,6 +145,56 @@ const modelsReady = Promise.all(MODEL_IDS.map(id => new FBXLoader().loadAsync('m
   .then(o => { MODELS[id] = prepModel(o, WMAP[id]); }).catch(() => { })))
   .then(() => { if (held && MODELS[heldId]) { const w = held.userData.w; heldId = ''; View3D.setWeapon(w); } });
 
+
+// ---------- 재장전 소품 (탄창·탄피·실린더 등): 실제 총의 장전 순서대로 움직여요 ----------
+const RL_KIND = { pulse: 'mag', burst: 'mag', heavy: 'mag', carbine: 'mag', scout: 'mag', smg: 'mag', pistol: 'pistol', revolver: 'revolver', shotgun: 'pump', sniper: 'bolt', rail: 'cell', minigun: 'box', launcher: 'tube', xbow: 'xbow', flame: 'tank', freeze: 'tank', tesla: 'tank' };
+// 모델 안 탄창 자리 (모델 길이 대비: x는 총구 쪽 +, y는 위 +)
+const MAG_AT = { pulse: [-.12, -.08, .23], burst: [-.12, -.08, .23], heavy: [-.12, -.08, .23], carbine: [-.12, -.08, .23], scout: [-.12, -.08, .2], smg: [.01, -.15, .3], pistol: [-.33, -.14, .25] };
+function addReloadRig(g, w, len, h, wd) {
+  const kind = RL_KIND[w.id]; if (!kind) return;
+  const P = {}, G = glow(w.color, 2.4), at = (xm, ym) => new THREE.Vector3(0, ym * len, -len * .42 - xm * len);
+  const hide = o => { o.visible = false; g.add(o); return o; };
+  if (kind === 'mag' || kind === 'pistol') {
+    const [xm, ym, hm] = MAG_AT[w.id] || [-.12, -.08, .23], base = at(xm, ym), mh = hm * len;
+    const mk = () => { const o = new THREE.Group(); o.add(mesh(RB(kind === 'pistol' ? .018 : .022, mh, kind === 'pistol' ? .028 : .036, .004), M.dark)); o.add(mesh(RB(.024, .006, .03, .002), G, 0, mh / 2 - .004, 0)); o.rotation.x = kind === 'pistol' ? -.25 : .12; return hide(o); };
+    P.old = mk(); P.nw = mk(); P.base = base;
+  } else if (kind === 'revolver') {
+    // 실린더: 모델 위에 덧씌운 6발 실린더. 쏠 때마다 한 칸(60도)씩 돌아요
+    const piv = new THREE.Group(), cz = -len * .31, cy = len * .093, r = len * .078, cl = len * .17;
+    piv.position.set(0, cy - r * 1.1, cz); g.add(piv);
+    const cylG = new THREE.Group(); cylG.position.set(0, r * 1.1, 0); piv.add(cylG);
+    const body = mesh(cyl(r, r, cl, 18), M.gun); body.rotation.x = Math.PI / 2; cylG.add(body);
+    const bullets = [];
+    for (let i = 0; i < 6; i++) {
+      const a = i / 6 * Math.PI * 2 + Math.PI / 6;
+      const fl = mesh(RB(r * .32, r * .32, cl * .8, .002), M.dark, Math.cos(a) * r * .98, Math.sin(a) * r * .98, 0); fl.rotation.z = a; cylG.add(fl); // 홈
+      const b = mesh(cyl(r * .2, r * .2, cl * .06, 10), G, Math.cos(a - Math.PI / 6) * r * .55, Math.sin(a - Math.PI / 6) * r * .55, cl / 2 + .001); b.rotation.x = Math.PI / 2; cylG.add(b); bullets.push(b); // 뒤에서 보이는 탄
+    }
+    cylG.add(mesh(cyl(r * .2, r * .2, cl * 1.05, 10), M.light, 0, 0, 0, Math.PI / 2));
+    P.piv = piv; P.cyl = cylG; P.bullets = bullets; P.ang = 0; P.angT = 0;
+    const sl = new THREE.Group(); for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; sl.add(mesh(cyl(r * .2, r * .2, cl * .7, 8), G, Math.cos(a) * r * .55, Math.sin(a) * r * .55, 0, Math.PI / 2)); } sl.add(mesh(cyl(r * .8, r * .8, .012, 16), M.dark, 0, 0, cl * .4, Math.PI / 2));
+    P.loader = hide(sl);
+  } else if (kind === 'pump') {
+    P.shell = hide(mesh(cyl(.009, .009, .035, 10), new THREE.MeshStandardMaterial({ color: 0xc0392b, roughness: .5 }), 0, 0, 0, Math.PI / 2));
+    P.port = at(-.07, -.035);
+  } else if (kind === 'bolt') {
+    const b = new THREE.Group(); b.add(mesh(cyl(.004, .004, .045), M.light, .022, 0, 0, 0, 0, Math.PI / 2)); b.add(mesh(new THREE.SphereGeometry(.009, 10, 8), M.dark, .045, 0, 0));
+    b.position.copy(at(-.12, .035)); b.position.x = wd / 2; P.bolt = hide(b); P.bolt0 = b.position.clone();
+    P.clip = hide(mesh(RB(.012, .03, .05, .003), G));
+  } else if (kind === 'cell') {
+    const mk = () => hide(mesh(cyl(.016, .016, .08, 12), G, 0, 0, 0, Math.PI / 2)); P.old = mk(); P.nw = mk(); P.base = at(-.25, .0);
+  } else if (kind === 'box') {
+    const mk = () => { const o = new THREE.Group(); o.add(mesh(RB(.09, .09, .12, .01), M.gun)); o.add(mesh(RB(.092, .012, .122, .003), G, 0, .03, 0)); return hide(o); }; P.old = mk(); P.nw = mk(); P.base = new THREE.Vector3(.1, -.02, -.05);
+  } else if (kind === 'tube') {
+    P.round = hide(mesh(new THREE.SphereGeometry(.035, 14, 10), G));
+  } else if (kind === 'xbow') {
+    P.bolt = hide(mesh(cyl(.005, .005, .3, 6), G, 0, .03, -.25, Math.PI / 2));
+  } else if (kind === 'tank') {
+    const mk = () => { const o = new THREE.Group(); o.add(mesh(cyl(.03, .03, .1, 14), M.gun, 0, 0, 0, Math.PI / 2)); o.add(mesh(cyl(.032, .032, .015, 14), G, 0, 0, 0, Math.PI / 2)); return hide(o); }; P.old = mk(); P.nw = mk(); P.base = new THREE.Vector3(0, -.04, .06);
+  }
+  g.userData.rl = { kind, P };
+}
+
 // ---------- 무기 모델 (손에 든 모습) ----------
 function starShape(n, R, r) { const s = new THREE.Shape(); for (let i = 0; i <= n * 2; i++) { const a = i / (n * 2) * Math.PI * 2, rr = i % 2 ? r : R; const x = Math.cos(a) * rr, y = Math.sin(a) * rr; i ? s.lineTo(x, y) : s.moveTo(x, y); } return s; }
 function buildWeapon(w) {
@@ -158,7 +208,7 @@ function buildWeapon(w) {
     [-1, 1].forEach(sx => g.add(mesh(RB(.003, .006, len * .45, .001), G, sx * (wd / 2 + .002), .0, -len * .45)));
     if (w.id === 'rail') for (let i = 0; i < 3; i++) { const t = mesh(new THREE.TorusGeometry(.024, .006, 8, 20), G, 0, .012, front + .04 + i * .05); t.name = 'coil'; g.add(t); }
     muzzle.position.set(0, .012, front - .02);
-    g.userData = { muzzle, w };
+    g.userData = { muzzle, w }; addReloadRig(g, w, len, m.userData.h, wd);
     return g;
   }
   const rifle = (len, h, barrelLen) => {
@@ -272,7 +322,7 @@ function buildWeapon(w) {
       muzzle.position.set(0, 0, -.46);
     }
   }
-  g.userData = { ...g.userData, muzzle, w };
+  g.userData = { ...g.userData, muzzle, w }; addReloadRig(g, w, .5, .1, .07);
   return g;
 }
 function throwModel(w) {
@@ -441,7 +491,7 @@ function muzzleWorld(out) { if (held) held.userData.muzzle.getWorldPosition(out)
 function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camera.quaternion).add(camera.position); }
 
 // ---------- AR 스코프 확대: 휴대폰 카메라 영상(camera-access)과 3D를 배율만큼 키워 스코프 원 안에 그려요 ----------
-const SCOPE_R = { scope: .46, rail: .46, acog: .34 };
+const SCOPE_R = { scope: .46, rail: .46, acog: .34, xbow: .3 };
 const camTex = new THREE.Texture();
 let xrBinding = null, scopeRT = null, camRT = null, scopeErr = '', scopeMode = 'test';
 // 카메라 영상이 안 오는 프레임이 있어서, 받을 때마다 복사해 두고 그 복사본을 써요 (깜빡임 방지)
@@ -493,6 +543,15 @@ function grabXR(info) {
 // 실제 거리: ARCore 깊이 정보를 24x32 칸으로 요약해 둬요
 const DGX = 24, DGY = 32, depthGrid = new Float32Array(DGX * DGY);
 let depthT = 0, depthOn = false;
+let hitSrc = null, hitD = 0, hitT = 0;
+function hitXR(info) {
+  if (!hitSrc) return;
+  try {
+    const r = info.frame.getHitTestResults(hitSrc); if (!r.length) return;
+    const p = r[0].getPose(renderer.xr.getReferenceSpace())?.transform.position, c = info.view.transform.position; if (!p) return;
+    const d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z); hitD = hitT && performance.now() - hitT < 300 ? hitD * .5 + d * .5 : d; hitT = performance.now();
+  } catch { }
+}
 function depthXR(info) {
   if (!depthOn || performance.now() - depthT < 150) return;
   let di = null; try { di = info.frame.getDepthInformation(info.view); } catch { depthOn = false; return; }
@@ -516,10 +575,10 @@ function scopeXR(info) {
     if (glTex) { const pr = renderer.properties.get(camTex); pr.__webglTexture = glTex; pr.__webglInit = true; }
     if (glTex && scopeMode !== 'direct') {
       renderer.setRenderTarget(camRT); renderer.autoClear = true; renderer.render(copyScene, scopeCam); camRT.n++;
-      if (scopeMode === 'test' && camRT.n === 20) { // 복사본이 새까만지 한 번 검사해요 (휴대폰마다 달라요)
-        const px = new Uint8Array(4 * 9); let sum = 0;
+      if ((scopeMode === 'test' && camRT.n === 20) || (scopeMode === 'copy' && camRT.n % 60 === 0)) { // 복사본이 새까만지 검사해요 (휴대폰마다 달라요). 복사 중에도 가끔 다시 봐요
+        const px = new Uint8Array(4); let sum = 0;
         for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { renderer.readRenderTargetPixels(camRT, Math.floor(vw * (i + 1) / 4), Math.floor(vh * (j + 1) / 4), 1, 1, px); sum += px[0] + px[1] + px[2]; }
-        scopeMode = sum > 6 ? 'copy' : 'direct';
+        scopeMode = sum > 40 ? 'copy' : 'direct';
       }
     }
     const camSrc = scopeMode === 'direct' ? (glTex ? camTex : null) : camRT.n ? camRT.texture : null;
@@ -532,6 +591,97 @@ function scopeXR(info) {
     scopeErr = '';
   } catch (err) { scopeErr = String(err?.message || err); }
   finally { renderer.xr.enabled = true; renderer.autoClear = wasAuto; renderer.setRenderTarget(target); }
+}
+
+
+// 재장전 동작: rp는 0~1 진행도. 무기 종류마다 실제 순서를 따라 총 자세와 소품을 움직여요
+const ss = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+const bump = (a, b, x) => x < a || x > b ? 0 : Math.sin((x - a) / (b - a) * Math.PI);
+function reloadAnim(rl, rp, now, dt) {
+  const P = rl.P, pos = held.position, rot = held.rotation, on = rp >= 0, x = on ? rp : 1;
+  const hold = (a, b, c, d) => ss(a, b, x) * (1 - ss(c, d, x)); // a~b에 들어가서 c~d에 돌아와요
+  { const pr = on ? hold(0, .12, .86, 1) : 0; pos.x -= pr * .08; pos.y += pr * .045; pos.z += pr * .04; rot.y += pr * .4; } // 장전할 때는 총을 화면 가운데로 끌어와 옆면을 보여요
+  switch (rl.kind) {
+    case 'mag': case 'pistol': { // 탄창 빼기 → 새 탄창 꽂기(톡) → 장전 손잡이/슬라이드
+      const pist = rl.kind === 'pistol', t = on ? hold(0, .12, .86, 1) : 0;
+      rot.z -= t * (pist ? .35 : .5); rot.x += t * .18; pos.y -= t * .03; pos.x -= t * .02;
+      const drop = ss(.1, .34, x), ins = ss(.38, .6, x), dir = new THREE.Vector3(0, -1, pist ? -.25 : .12).normalize();
+      P.old.visible = on && x > .08 && x < .36; P.old.position.copy(P.base).addScaledVector(dir, drop * .3); P.old.rotation.z = drop * .6;
+      P.nw.visible = on && x > .34 && x < .62; P.nw.position.copy(P.base).addScaledVector(dir, (1 - ins) * .22);
+      const clk = bump(.58, .66, x); rot.x += clk * .12; pos.y += clk * .012;
+      if (pist) { const sl = bump(.72, .8, x); pos.z += sl * .03; rot.x += sl * .15; } // 슬라이드 놓기
+      else { const ch = bump(.68, .84, x); pos.z += ch * .035; rot.z += ch * .25; rot.y -= ch * .1; } // 장전 손잡이 당기기
+      break;
+    }
+    case 'revolver': { // 실린더 열기 → 총구 위로 탄피 털기 → 스피드로더 → 닫고 한 바퀴
+      const open = on ? hold(0, .14, .76, .88) : 0;
+      rot.z += open * .75; pos.x -= open * .03; P.piv.rotation.z = open * 1.25;
+      const ej = bump(.16, .38, x); rot.x += ej * .9; pos.y += ej * .02;
+      if (on && x > .26 && !P.ejected) { P.ejected = true; P.bullets.forEach(b => { b.visible = false; casing(b.getWorldPosition(new THREE.Vector3())); }); }
+      const ld = bump(.4, .66, x); rot.x -= ld * .35;
+      P.loader.visible = on && x > .4 && x < .64; if (P.loader.visible) { P.loader.position.copy(P.cyl.getWorldPosition(new THREE.Vector3())); P.piv.parent.worldToLocal(P.loader.position); P.loader.position.z += (1 - ss(.42, .56, x)) * .12; P.loader.rotation.z = P.piv.rotation.z; P.loader.position.x += Math.sin(-P.piv.rotation.z) * 0; }
+      if (on && x > .56) P.bullets.forEach(b => b.visible = true);
+      if (on && x > .78 && x < .92) P.angT += dt * 18; // 닫으면서 휙 돌리기
+      if (!on) { P.ejected = false; P.bullets.forEach(b => b.visible = true); }
+      break;
+    }
+    case 'pump': { // 총을 옆으로 눕혀 아래 장전구에 한 발씩 → 펌프질
+      const t = on ? hold(0, .12, .78, .88) : 0; rot.z -= t * .9; rot.x += t * .15; pos.y -= t * .02;
+      const n = 4, k = on && x > .14 && x < .74 ? (x - .14) / .6 * n : -1, i = Math.floor(k), f = k - i;
+      P.shell.visible = k >= 0; if (k >= 0) { P.shell.position.copy(P.port); P.shell.position.y -= (1 - ss(0, .7, f)) * .035; P.shell.position.z -= ss(.6, 1, f) * .04; pos.y += bump(.65, .95, f) * .006; }
+      const pm = bump(.84, .97, x); pos.z += pm * .05; rot.x -= pm * .06;
+      break;
+    }
+    case 'bolt': { // 노리쇠 들어 당기기 → 클립 꾹꾹 → 밀고 내리기
+      const t = on ? hold(0, .1, .86, .97) : 0; rot.z -= t * .3; rot.x += t * .08;
+      P.bolt.visible = on; if (on) { const up = ss(.08, .16, x) * (1 - ss(.74, .8, x)), back = ss(.16, .26, x) * (1 - ss(.64, .72, x)); P.bolt.position.copy(P.bolt0); P.bolt.position.z += back * .06; P.bolt.rotation.z = up * 1.3; P.bolt.position.y += up * .01; }
+      P.clip.visible = on && x > .3 && x < .6; if (P.clip.visible) { P.clip.position.copy(P.bolt0); P.clip.position.x = 0; P.clip.position.z += .03; P.clip.position.y += .05 - ss(.34, .56, x) * .045; }
+      const push = bump(.38, .47, x) + bump(.48, .57, x); pos.y -= push * .012;
+      break;
+    }
+    case 'cell': { // 전지 배출(뒤로) → 새 전지 → 코일 차례로 켜짐
+      const t = on ? hold(0, .12, .85, 1) : 0; rot.z += t * .4; rot.x += t * .1;
+      P.old.visible = on && x > .1 && x < .38; P.old.position.copy(P.base); P.old.position.z += ss(.12, .36, x) * .25; P.old.position.y -= ss(.2, .36, x) * .15;
+      P.nw.visible = on && x > .4 && x < .66; P.nw.position.copy(P.base); P.nw.position.z += (1 - ss(.42, .64, x)) * .2;
+      const clk = bump(.62, .7, x); pos.z -= clk * .015;
+      held.children.forEach(ch => { if (ch.name === 'coil' && on) ch.material.color.setScalar(x < .66 ? .3 : 1 + Math.max(0, Math.sin((x - .66) * 30)) * 1.5); });
+      break;
+    }
+    case 'box': { // 미니건(7초): 내려서 탄통 떼기 → 새 탄통 → 탄띠 걸고 총열 손으로 돌리기
+      const t = on ? hold(0, .08, .9, 1) : 0; pos.y += t * .02; rot.x += t * .2; rot.z += t * .2; pos.x -= t * .04;
+      P.old.visible = on && x > .08 && x < .32; P.old.position.copy(P.base); P.old.position.y -= ss(.12, .3, x) * .35; P.old.position.x += ss(.12, .3, x) * .05; P.old.rotation.z = -ss(.12, .3, x) * .8;
+      P.nw.visible = on && x > .36; P.nw.position.copy(P.base); P.nw.position.y -= (1 - ss(.38, .58, x)) * .3; P.nw.visible = on && x > .36 && x < .9;
+      pos.y += bump(.56, .62, x) * .012;
+      const sp = held.getObjectByName('spin'); if (sp && on && x > .64 && x < .84) sp.rotation.z += dt * 9;
+      break;
+    }
+    case 'tube': { // 총구를 내리고 앞으로 탄 넣기
+      const t = on ? hold(0, .15, .8, .95) : 0; rot.x -= t * .7; pos.y -= t * .04;
+      P.round.visible = on && x > .25 && x < .62; if (P.round.visible) P.round.position.set(0, .02, -.75 + ss(.28, .6, x) * .25);
+      pos.z += bump(.56, .64, x) * .02;
+      break;
+    }
+    case 'xbow': { // 총구를 바닥 쪽으로 → 시위 당겨 걸기 → 화살 얹기
+      const t = on ? hold(0, .14, .82, .96) : 0; rot.x += t * .25; rot.z += t * .3; pos.y += t * .02;
+      const cock = bump(.2, .55, x); pos.z += cock * .06; rot.x += cock * .1;
+      P.bolt.visible = on && x > .58 && x < .82; if (P.bolt.visible) P.bolt.position.y = .03 + (1 - ss(.6, .76, x)) * .05;
+      break;
+    }
+    case 'tank': { // 연료통 돌려 빼기 → 새 통 → 압력 빼기(김)
+      const t = on ? hold(0, .12, .84, .98) : 0; rot.z -= t * .45; rot.x += t * .12;
+      P.old.visible = on && x > .12 && x < .42; P.old.position.copy(P.base); P.old.rotation.z = ss(.12, .26, x) * 2; P.old.position.x += ss(.24, .4, x) * .15; P.old.position.y -= ss(.3, .42, x) * .15;
+      P.nw.visible = on && x > .44 && x < .72; P.nw.position.copy(P.base); P.nw.position.x += (1 - ss(.46, .62, x)) * .15; P.nw.rotation.z = (1 - ss(.6, .72, x)) * -2;
+      if (on && x > .76 && !P.vent) { P.vent = true; burst(muzzleWorld(new THREE.Vector3()), held.userData.w.color, 14, 1.2, .04, 500); }
+      if (!on) P.vent = false;
+      break;
+    }
+  }
+  if (rl.kind === 'revolver') { P.ang += (P.angT - P.ang) * Math.min(1, dt * 25); P.cyl.rotation.z = P.ang; }
+}
+function casing(p) { // 떨어지는 탄피
+  const o = mesh(cyl(.005, .005, .02, 8), new THREE.MeshStandardMaterial({ color: 0xd4a640, metalness: .9, roughness: .3 })); o.position.copy(p); scene.add(o);
+  const v = new THREE.Vector3(rnd(-.3, .3), rnd(-.2, .4), rnd(-.2, .2)), t0 = performance.now();
+  fx.push({ o, t: t0, life: 900, upd(k) { const s = k * .9; o.position.set(p.x + v.x * s, p.y + v.y * s - 4.9 * s * s, p.z + v.z * s); o.rotation.x += .3; o.rotation.z += .2; } });
 }
 
 const View3D = {
@@ -565,13 +715,15 @@ const View3D = {
     if (v.length < 2) return null;
     v.sort((a, b) => a - b); return v[Math.floor(v.length * .35)]; // 가까운 쪽(사람) 위주
   },
+  // 화면 가운데 실제 표면까지 거리(m): 깊이 지도 → 히트 테스트 순서. 모르면 null
+  surfaceD() { const d = View3D.depthIn(.46, .46, .54, .54); if (d) return d; return hitSrc && performance.now() - hitT < 400 ? hitD : null; },
   endXR() { if (xrSession) try { xrSession.end(); } catch { } },
   // 버튼을 누른 바로 그 순간에 불러야 해요 (브라우저 규칙)
   startXR(onFrame, onEnd) {
     if (!xrOk) return Promise.resolve(false);
     const root = document.getElementById('s-game');
     grabOk = null; grabN = 0; grabT = 0; depthT = 0;
-    return navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local'], optionalFeatures: ['dom-overlay', 'camera-access', 'depth-sensing'], domOverlay: { root }, depthSensing: { usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] } })
+    return navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local'], optionalFeatures: ['dom-overlay', 'camera-access', 'depth-sensing', 'hit-test'], domOverlay: { root }, depthSensing: { usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] } })
       .then(async ses => {
         // 깊이 정보는 우리가 직접 읽어요. three.js가 GPU 방식으로 읽으려다 멈추지 않게 목록에서 숨겨요
         const feats = ses.enabledFeatures || [];
@@ -580,12 +732,14 @@ const View3D = {
         renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local');
         await renderer.xr.setSession(ses);
         xrSession = ses; xrOn = true; xrFrameCb = onFrame; root.classList.add('xr');
+        // 거리 센서 2: 화면 가운데 광선이 실제 벽·바닥에 닿는 점 (ARCore 히트 테스트)
+        hitSrc = null; hitT = 0; if (feats.includes('hit-test')) ses.requestReferenceSpace('viewer').then(vs => ses.requestHitTestSource({ space: vs })).then(src => { hitSrc = src; }).catch(() => { });
         // 공식 AR 예제와 같은 구성: 3D 캔버스는 화면 오버레이 밖(body)에 두고 숨기지 않아요
         canvasHome = canvas.parentNode; canvasNext = canvas.nextSibling; document.body.appendChild(canvas); canvas.style.display = 'block';
         scene.background = null; arena.visible = false;
         renderer.setAnimationLoop(t => xrFrameCb?.(t));
         xrBinding = null;
-        ses.addEventListener('end', () => { xrOn = false; xrBinding = null; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); if (canvasHome) { canvasHome.insertBefore(canvas, canvasNext); canvasHome = null; } canvas.style.display = active ? 'block' : 'none'; onEnd?.(); });
+        ses.addEventListener('end', () => { try { hitSrc?.cancel(); } catch { } hitSrc = null; xrOn = false; xrBinding = null; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); if (canvasHome) { canvasHome.insertBefore(canvas, canvasNext); canvasHome = null; } canvas.style.display = active ? 'block' : 'none'; onEnd?.(); });
         return true;
       }).catch(e => { View3D.xrErr = (e?.name || '') + ' ' + (e?.message || e); return false; });
   },
@@ -640,6 +794,7 @@ const View3D = {
   fire(w, dist) {
     if (w.id === 'bow' || w.id === 'xbow') return shootArrow(w, dist);
     kick = 1;
+    const rv = held?.userData.rl; if (rv?.kind === 'revolver') rv.P.angT += Math.PI / 3; // 실린더 한 칸
     camera.updateMatrixWorld(); const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()); // 쏜 순간의 방향으로 공간에 고정
     // 시선과 거의 같은 선에서 출발해야 화면을 돌려도 휘어 보이지 않아요
     const from = aimPoint(.7, new THREE.Vector3()).lerp(muzzleWorld(new THREE.Vector3()), .3);
@@ -696,16 +851,18 @@ const View3D = {
     if (!xrOn) camera.updateMatrixWorld();
     // 무기 애니메이션
     if (held) {
-      const w = held.userData.w, bob = Math.sin(now / 420) * .006, melee = w.fire === 'melee';
+      const w = held.userData.w, bob = held.userData.whip ? 0 : Math.sin(now / 420) * .006, melee = w.fire === 'melee';
       kick = Math.max(0, kick - dt * 9); swing = Math.max(0, swing - dt * 3.2); throwHide = Math.max(0, throwHide - dt * 2.2);
       const rp = reloadT && now - reloadT < reloadDur ? (now - reloadT) / reloadDur : -1;
       const sm = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
-      const rk = rp < 0 ? 0 : sm(0, .22, rp) * (1 - sm(.78, 1, rp)); // 내렸다가 올리기
-      const clack = rp < 0 ? 0 : Math.sin(Math.min(1, Math.max(0, (rp - .42) / .14)) * Math.PI); // 탄창 끼우는 순간 톡
+      const rl = !melee && held.userData.rl;
+      const rk = rp < 0 || rl ? 0 : sm(0, .22, rp) * (1 - sm(.78, 1, rp)); // 내렸다가 올리기 (전용 동작이 없는 무기)
+      const clack = rp < 0 || rl ? 0 : Math.sin(Math.min(1, Math.max(0, (rp - .42) / .14)) * Math.PI); // 탄창 끼우는 순간 톡
       const portrait = W < H;
       held.position.set(portrait ? .12 : .24, (portrait ? -.17 : -.14) + bob - rk * .1 - throwHide * .15, -.38 + kick * .04);
       held.rotation.set(kick * .12 + rk * .28 + clack * .06, .04 - rk * .15, rk * .55);
       held.position.y += clack * .018; held.position.x -= rk * .03;
+      if (rl) reloadAnim(rl, rp, now, dt);
       if (melee) {
         // 컨트롤러 위치를 그대로 무기 자세로: 스프링으로 부드럽게 따라가서 떨리지 않아요
         const sk = 240, sc = 2 * Math.sqrt(sk), hdt = Math.min(dt, .04);
@@ -716,14 +873,14 @@ const View3D = {
         held.rotation.set(-.12 - Y * .85 * wk - Math.abs(X) * .25 - s * .9, X * .35 * wk + swingDir * s * .6, -X * .6 * wk + swingDir * s * .5);
         held.position.x += -X * .03 - .05 - swingDir * s * .12; held.position.y += -Y * .06 - .02;
       }
-      if (adsK > .001 && !melee) { // 조준: 총을 화면 가운데로 올려 눈높이에 맞춰요
+      if (adsK > .001 && !melee && w.fire !== 'beam' && w.id !== 'minigun') { // 조준 (화염·냉기·번개·미니건은 허리 높이 그대로): 총을 화면 가운데로 올려 눈높이에 맞춰요
         const tx = 0, ty = -.093 + bob * .3 - rk * .1, tz = -.3 + kick * .025;
         held.position.x += (tx - held.position.x) * adsK; held.position.y += (ty - held.position.y) * adsK; held.position.z += (tz - held.position.z) * adsK;
         held.rotation.x *= 1 - adsK * .6; held.rotation.y *= 1 - adsK; held.rotation.z *= 1 - adsK * .7;
       }
-      held.visible = !(adsK > .85 && (adsKind === 'scope' || adsKind === 'rail' || adsKind === 'acog'));
+      held.visible = !(adsK > .85 && SCOPE_R[adsKind]);
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
-      held.children.forEach(ch => { if (ch.name === 'coil') ch.material.color.setScalar(1 + chargeK * 5); });
+      held.children.forEach(ch => { if (ch.name === 'coil' && rp < 0) ch.material.color.setScalar(1 + chargeK * 5); });
       const ar = held.getObjectByName('arrow'); if (ar) { ar.position.z = -.25 + chargeK * .12; ar.visible = now - bowShotT > 450 && !(reloadT && now - reloadT < reloadDur); } // 재장전이 끝나야 새 화살
       const bw = held.userData.bow;
       if (bw) { // 활: 당긴 정도(k)만큼 날개가 휘고 시위가 화살 끝을 잡고 뒤로
@@ -751,20 +908,22 @@ const View3D = {
         const R = rope || ropeMake(wp.color), a = wp.anchor.getWorldPosition(new THREE.Vector3());
         const dir = new THREE.Vector3(0, 1, 0).transformDirection(wp.s.matrixWorld); // 손잡이가 가리키는 방향
         if (!R.init) { for (let i = 0; i < WHIP_N; i++) { const v = a.clone().addScaledVector(dir, i * WHIP_L * .3).add(new THREE.Vector3(0, -i * WHIP_L * .9, 0)); R.p[i] = v; R.q[i] = v.clone(); } R.init = true; }
-        const sub = 4, h = Math.min(dt, .033) / sub, grav = -2.2 * h * h;
+        // 위치 기반 물리(Verlet): 손잡이만 끈을 끌고, 가만히 있으면 중력으로 늘어져 멈춰요
+        const sub = 4, h = Math.min(dt, .033) / sub, grav = -9.8 * h * h, damp = .985;
         for (let st = 0; st < sub; st++) {
-          for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i], vx = (p.x - q.x) * .992, vy = (p.y - q.y) * .992, vz = (p.z - q.z) * .992; q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
+          for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i], vx = (p.x - q.x) * damp, vy = (p.y - q.y) * damp, vz = (p.z - q.z) * damp; q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
           R.p[0].copy(a); R.q[0].copy(a);
-          // 손잡이 근처는 뻣뻣하게 손잡이 방향을 따라가요
-          R.p[1].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L), .7);
-          // 굽힘 강성: 각 마디가 앞 마디의 방향을 이어받아 손잡이 움직임이 끝까지 파도처럼 전달돼요
-          for (let i = 2; i < WHIP_N; i++) {
-            const k = .02 + .42 * Math.pow(1 - i / WHIP_N, 1.6), pd = tmpV2.subVectors(R.p[i - 1], R.p[i - 2]);
-            const l = pd.length() || 1e-6; R.p[i].lerp(tmpV.copy(R.p[i - 1]).addScaledVector(pd, WHIP_L / l), k);
-          }
-          for (let it = 0; it < 8; it++) for (let i = 0; i < WHIP_N - 1; i++) {
-            const p0 = R.p[i], p1 = R.p[i + 1], d = tmpV2.subVectors(p1, p0), len = d.length() || 1e-6, diff = (len - WHIP_L) / len;
-            if (i === 0) p1.addScaledVector(d, -diff); else { p0.addScaledVector(d, diff * .5); p1.addScaledVector(d, -diff * .5); }
+          for (let it = 0; it < 10; it++) {
+            R.p[1].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L), .8); // 손잡이에 붙은 첫 마디는 손잡이 방향 그대로
+            // 굽힘 강성: 두 칸 떨어진 마디끼리 거리를 유지해 손잡이 쪽은 뻣뻣하고 끝은 부드러워요
+            for (let i = 0; i < WHIP_N - 2; i++) {
+              const kb = .5 * Math.pow(1 - i / WHIP_N, 2) + .03, p0 = R.p[i], p2 = R.p[i + 2], d = tmpV2.subVectors(p2, p0), len = d.length() || 1e-6, diff = (len - WHIP_L * 1.97) / len;
+              if (diff < 0) { if (i === 0) p2.addScaledVector(d, -diff * kb); else { p0.addScaledVector(d, diff * kb * .5); p2.addScaledVector(d, -diff * kb * .5); } }
+            }
+            for (let i = 0; i < WHIP_N - 1; i++) {
+              const p0 = R.p[i], p1 = R.p[i + 1], d = tmpV2.subVectors(p1, p0), len = d.length() || 1e-6, diff = (len - WHIP_L) / len;
+              if (i === 0) p1.addScaledVector(d, -diff); else { p0.addScaledVector(d, diff * .5); p1.addScaledVector(d, -diff * .5); }
+            }
           }
         }
         const up = new THREE.Vector3(0, 1, 0);
@@ -789,7 +948,7 @@ const View3D = {
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
     if (xrOn) {
-      try { renderer.render(scene, camera); const info = xrCamInfo(); if (info) { if (View3D.grabOn) { try { grabXR(info); } catch { } depthXR(info); } if (adsK > .85 && SCOPE_R[adsKind]) scopeXR(info); } View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
+      try { renderer.render(scene, camera); const info = xrCamInfo(); if (info) { if (View3D.grabOn) { try { grabXR(info); } catch { } } depthXR(info); hitXR(info); if (adsK > .85 && SCOPE_R[adsKind]) scopeXR(info); } View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
       catch (e) { View3D.dbg = 'XR 오류: ' + (e?.message || e); }
     } else if (PLAIN) renderer.render(scene, camera); else composer.render();
   },
@@ -890,7 +1049,7 @@ function fillRibbon(g, paths, width) {
 function updateSpecial(dt, now) {
   const w = beamOn && held ? beamColor : null, id = held?.userData.w?.id;
   const from = held ? muzzleWorld(new THREE.Vector3()) : null, dir = held ? new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion) : null;
-  const wall = xrOn ? View3D.depthIn(.47, .47, .53, .53) : null;
+  const wall = xrOn ? View3D.surfaceD() : null;
   if (id === 'flame' || flamePool) {
     flamePool ||= makePool(700, 1.3);
     if (w?.id === 'flame') {
