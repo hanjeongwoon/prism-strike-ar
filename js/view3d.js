@@ -544,7 +544,7 @@ function grabXR(info) {
 // 실제 거리: ARCore 깊이 정보를 24x32 칸으로 요약해 둬요
 const DGX = 24, DGY = 32, depthGrid = new Float32Array(DGX * DGY);
 let depthT = 0, depthOn = false;
-let hitSrc = null, hitD = 0, hitT = 0;
+let hitSrc = null, hitD = 0, hitT = 0; const surfBuf = []; // 최근 거리 측정값 (흔들림을 줄이려고 중간값을 써요)
 function hitXR(info) {
   if (!hitSrc) return;
   try {
@@ -732,9 +732,9 @@ const View3D = {
     camera.updateMatrixWorld(); v.project(camera); if (v.z > 1) return null;
     return { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H };
   },
-  surfaceInfo() { const d = View3D.depthIn(.46, .46, .54, .54); if (d) return { d, src: '깊이 센서' }; if (hitSrc && performance.now() - hitT < 400) return { d: hitD, src: '벽 감지' }; return { d: null, src: depthOn ? '깊이 센서 대기' : hitSrc ? '벽 찾는 중' : '센서 없음' }; },
+  surfaceInfo() { const t = performance.now(), r = surfBuf.filter(x => t - x.t < 700); if (r.length >= 3) { const ds = r.map(x => x.d).sort((a, b) => a - b), dep = r.filter(x => x.src === 'depth').length; return { d: ds[Math.floor(ds.length / 2)], src: (dep >= r.length / 2 ? '깊이 센서' : '벽 감지') + ` ${r.length}회 측정` }; } return { d: null, src: depthOn ? '깊이 센서 대기' : hitSrc ? '벽 찾는 중' : '센서 없음' }; },
   // 화면 가운데 실제 표면까지 거리(m): 깊이 지도 → 히트 테스트 순서. 모르면 null
-  surfaceD() { const d = View3D.depthIn(.46, .46, .54, .54); if (d) return d; return hitSrc && performance.now() - hitT < 400 ? hitD : null; },
+  surfaceD() { return View3D.surfaceInfo().d; },
   endXR() { if (xrSession) try { xrSession.end(); } catch { } },
   // 버튼을 누른 바로 그 순간에 불러야 해요 (브라우저 규칙)
   startXR(onFrame, onEnd) {
@@ -937,7 +937,11 @@ const View3D = {
         const dir = new THREE.Vector3(0, 1, 0).transformDirection(wp.s.matrixWorld); // 손잡이가 가리키는 방향
         if (!R.init) { for (let i = 0; i < WHIP_N; i++) { const v = a.clone().addScaledVector(dir, i * WHIP_L * .3).add(new THREE.Vector3(0, -i * WHIP_L * .9, 0)); R.p[i] = v; R.q[i] = v.clone(); } R.init = true; }
         // 위치 기반 물리(Verlet): 손잡이만 끈을 끌고, 가만히 있으면 중력으로 늘어져 멈춰요
-        const sub = 4, h = Math.min(dt, .033) / sub, grav = -9.8 * h * h, damp = .985;
+        // 팔 휘두르기: 컨트롤러를 미는 속도를 끈에 힘으로 실어요. 손잡이에서 멀수록(끝으로 갈수록) 크게 움직여요
+        { camera.updateMatrixWorld(); const rx = tmpV.set(1, 0, 0).transformDirection(camera.matrixWorld).clone(), uy = tmpV2.set(0, 1, 0).transformDirection(camera.matrixWorld).clone(), fz = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
+          const fd = Math.min(dt, .033), sp = Math.hypot(padVX, padVY), gain = 1.1;
+          for (let i = 2; i < WHIP_N; i++) { const k = Math.pow(i / (WHIP_N - 1), 1.3) * gain * fd; R.p[i].addScaledVector(rx, padVX * k).addScaledVector(uy, -padVY * k).addScaledVector(fz, sp * k * .35); } }
+        const sub = 4, h = Math.min(dt, .033) / sub, grav = -9.8 * h * h, damp = .99;
         for (let st = 0; st < sub; st++) {
           for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i], vx = (p.x - q.x) * damp, vy = (p.y - q.y) * damp, vz = (p.z - q.z) * damp; q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
           R.p[0].copy(a); R.q[0].copy(a);
@@ -945,7 +949,7 @@ const View3D = {
             R.p[1].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L), .8); // 손잡이에 붙은 첫 마디는 손잡이 방향 그대로
             // 굽힘 강성: 두 칸 떨어진 마디끼리 거리를 유지해 손잡이 쪽은 뻣뻣하고 끝은 부드러워요
             for (let i = 0; i < WHIP_N - 2; i++) {
-              const kb = .5 * Math.pow(1 - i / WHIP_N, 2) + .03, p0 = R.p[i], p2 = R.p[i + 2], d = tmpV2.subVectors(p2, p0), len = d.length() || 1e-6, diff = (len - WHIP_L * 1.97) / len;
+              const kb = .35 * Math.pow(1 - i / WHIP_N, 2) + .02, p0 = R.p[i], p2 = R.p[i + 2], d = tmpV2.subVectors(p2, p0), len = d.length() || 1e-6, diff = (len - WHIP_L * 1.97) / len;
               if (diff < 0) { if (i === 0) p2.addScaledVector(d, -diff * kb); else { p0.addScaledVector(d, diff * kb * .5); p2.addScaledVector(d, -diff * kb * .5); } }
             }
             for (let i = 0; i < WHIP_N - 1; i++) {
@@ -976,7 +980,7 @@ const View3D = {
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
     if (xrOn) {
-      try { renderer.render(scene, camera); const info = xrCamInfo(); if (info) { if (View3D.grabOn) { try { grabXR(info); } catch { } } depthXR(info); hitXR(info); if (adsK > .85 && SCOPE_R[adsKind]) scopeXR(info); } View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
+      try { renderer.render(scene, camera); const info = xrCamInfo(); if (info) { if (View3D.grabOn) { try { grabXR(info); } catch { } } depthXR(info); hitXR(info); { const d = View3D.depthIn(.46, .46, .54, .54), src = d ? 'depth' : hitSrc && performance.now() - hitT < 400 ? 'hit' : ''; if (src) { surfBuf.push({ d: d || hitD, src, t: performance.now() }); if (surfBuf.length > 24) surfBuf.shift(); } } if (adsK > .85 && SCOPE_R[adsKind]) scopeXR(info); } View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
       catch (e) { View3D.dbg = 'XR 오류: ' + (e?.message || e); }
     } else if (PLAIN) renderer.render(scene, camera); else composer.render();
   },
