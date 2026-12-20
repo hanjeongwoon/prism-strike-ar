@@ -373,10 +373,13 @@ function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camer
 // ---------- AR 스코프 확대: 휴대폰 카메라 영상(camera-access)과 3D를 배율만큼 키워 스코프 원 안에 그려요 ----------
 const SCOPE_R = { scope: .46, rail: .46, acog: .34 };
 const camTex = new THREE.Texture();
-let xrBinding = null, scopeRT = null, scopeErr = '';
+let xrBinding = null, scopeRT = null, camRT = null, scopeErr = '';
+// 카메라 영상이 안 오는 프레임이 있어서, 받을 때마다 복사해 두고 그 복사본을 써요 (깜빡임 방지)
+const copyMat = new THREE.ShaderMaterial({ uniforms: { src: { value: camTex } }, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D src;varying vec2 vUv;void main(){gl_FragColor=vec4(texture2D(src,vUv).rgb,1.);}', depthTest: false, depthWrite: false });
+const copyScene = new THREE.Scene(); { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), copyMat); q.frustumCulled = false; copyScene.add(q); }
 const zc = new THREE.PerspectiveCamera(); zc.matrixAutoUpdate = false; zc.matrixWorldAutoUpdate = false;
 const scopeMat = new THREE.ShaderMaterial({
-  uniforms: { cam: { value: camTex }, ov: { value: null }, z: { value: 4 }, asp: { value: new THREE.Vector2(1, 1) }, R: { value: .4 } },
+  uniforms: { cam: { value: null }, ov: { value: null }, z: { value: 4 }, asp: { value: new THREE.Vector2(1, 1) }, R: { value: .4 } },
   vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
   fragmentShader: `uniform sampler2D cam;uniform sampler2D ov;uniform float z;uniform vec2 asp;uniform float R;varying vec2 vUv;
     void main(){vec2 p=(vUv-.5)*asp;if(length(p)>R)discard;
@@ -391,10 +394,9 @@ function scopeXR() {
   const view = frame?.getViewerPose(ref)?.views?.[0];
   if (!view?.camera || typeof XRWebGLBinding === 'undefined') { scopeErr = '이 휴대폰은 AR 확대 미지원'; return; }
   xrBinding ||= new XRWebGLBinding(xrSession, renderer.getContext());
-  const glTex = xrBinding.getCameraImage(view.camera); if (!glTex) return;
-  const pr = renderer.properties.get(camTex); pr.__webglTexture = glTex; pr.__webglInit = true;
+  const glTex = xrBinding.getCameraImage(view.camera);
   const target = renderer.getRenderTarget(), vw = view.camera.width, vh = view.camera.height;
-  if (!scopeRT || scopeRT.width !== vw || scopeRT.height !== vh) { scopeRT?.dispose(); scopeRT = new THREE.WebGLRenderTarget(vw, vh); }
+  if (!scopeRT || scopeRT.width !== vw || scopeRT.height !== vh) { scopeRT?.dispose(); scopeRT = new THREE.WebGLRenderTarget(vw, vh); camRT?.dispose(); camRT = new THREE.WebGLRenderTarget(vw, vh); camRT.n = 0; }
   // 같은 자리, 같은 방향에서 화각만 배율만큼 좁힌 카메라
   const sub = renderer.xr.getCamera().cameras[0];
   zc.matrixWorld.copy(sub.matrixWorld); zc.matrixWorldInverse.copy(sub.matrixWorldInverse); zc.projectionMatrix.copy(sub.projectionMatrix);
@@ -403,9 +405,14 @@ function scopeXR() {
   const wasAuto = renderer.autoClear;
   renderer.xr.enabled = false;
   try {
+    if (glTex) {
+      const pr = renderer.properties.get(camTex); pr.__webglTexture = glTex; pr.__webglInit = true;
+      renderer.setRenderTarget(camRT); renderer.autoClear = true; renderer.render(copyScene, scopeCam); camRT.n++;
+    }
+    if (!camRT.n) return; // 아직 카메라 영상을 한 번도 못 받았어요
     renderer.setRenderTarget(scopeRT); renderer.autoClear = true; renderer.render(scene, zc);
     renderer.setRenderTarget(target); renderer.autoClear = false;
-    scopeMat.uniforms.ov.value = scopeRT.texture; scopeMat.uniforms.z.value = scopeZ;
+    scopeMat.uniforms.ov.value = scopeRT.texture; scopeMat.uniforms.cam.value = camRT.texture; scopeMat.uniforms.z.value = scopeZ;
     scopeMat.uniforms.asp.value.set(W / H, 1); scopeMat.uniforms.R.value = SCOPE_R[adsKind] * Math.min(W, H) / H;
     renderer.render(scopeScene, scopeCam);
     scopeErr = '';
