@@ -220,9 +220,11 @@ function buildWeapon(w) {
       } else if (w.id === 'spear') { const s = new THREE.Group(); s.add(mesh(cyl(.014, .014, 1.1), M.light, 0, 0, 0)); s.add(mesh(new THREE.ConeGeometry(.035, .22, 4), G2, 0, .66, 0)); s.rotation.set(-1.25, 0, .1); s.position.z = -.1; g.add(s); }
       else if (w.id === 'hammer') { const s = new THREE.Group(); s.add(mesh(cyl(.018, .018, .6), M.light, 0, 0, 0)); s.add(mesh(RB(.24, .13, .13, .02), M.gun, 0, .32, 0)); s.add(mesh(RB(.25, .03, .135, .01), G2, 0, .32, 0)); s.rotation.set(-.5, 0, .35); g.add(s); }
       else { // 채찍
-        const s = new THREE.Group(); s.add(mesh(cyl(.02, .02, .2), M.light, 0, 0, 0));
-        const pts = []; for (let i = 0; i < 12; i++) pts.push(new THREE.Vector3(Math.sin(i * .5) * .05 * i / 3, .1 + i * .06, -i * i * .004));
-        const tube = mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, .008, 6), G2); tube.name = 'blade'; s.add(tube); s.rotation.set(-.8, 0, .3); g.add(s);
+        // 손잡이만 무기에 붙이고, 끈은 공간에서 물리(밧줄 시뮬레이션)로 움직여요
+        const s = new THREE.Group(); s.add(mesh(cyl(.02, .024, .24), M.grip, 0, 0, 0)); s.add(mesh(cyl(.026, .026, .025), M.dark, 0, .12, 0)); s.add(mesh(cyl(.012, .02, .06), G2, 0, .15, 0));
+        const anchor = new THREE.Object3D(); anchor.position.set(0, .18, 0); s.add(anchor);
+        s.rotation.set(-.8, 0, .3); g.add(s);
+        g.userData.whip = { anchor, s, color: c };
       }
       muzzle.position.set(0, .2, -.5); break;
     }
@@ -411,6 +413,17 @@ function bolt(from, to, color, width = .012, life = 120, parent = scene) {
 let padX = 0, padY = 0, padOn = false, padSX = 0, padSY = 0;
 let bowShotT = -1e9;
 let discOut = 0;
+// 채찍 끈: 점 18개를 막대 길이로 묶은 밧줄. 손잡이를 흔들면 끝이 늦게 따라와 휘청여요
+const WHIP_N = 18, WHIP_L = 1.5 / (WHIP_N - 1);
+let rope = null;
+function ropeFree() { if (rope) { rope.group.removeFromParent(); rope = null; } }
+function ropeMake(color) {
+  ropeFree(); const group = new THREE.Group(); scene.add(group);
+  const mat = glow(color, 2.6), segs = [];
+  for (let i = 0; i < WHIP_N - 1; i++) { const r0 = .0065 - i * .00025; const m = new THREE.Mesh(cyl(r0, r0, 1, 6), mat); m.frustumCulled = false; group.add(m); segs.push(m); }
+  const tip = new THREE.Sprite(headMat(color)); tip.scale.setScalar(.06); group.add(tip);
+  rope = { group, segs, tip, p: [], q: [], init: false, crackT: 0 }; return rope;
+}
 let held = null, heldId = '', kick = 0, swing = 0, swingDir = 1, throwHide = 0, reloadT = 0, reloadDur = 1, chargeK = 0, spinV = 0, beamOn = false, beamMesh = null, last = performance.now();
 const droneMeshes = new Map();
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
@@ -534,7 +547,7 @@ const View3D = {
     video.addEventListener('loadedmetadata', fitVideo);
     useGyro = false; ori.has = false;
   },
-  stop() { for (const [, t] of tags) scene.remove(t.o); tags.clear(); zoom = zoomT = 1; adsKind = null; adsK = 0; if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
+  stop() { ropeFree(); for (const [, t] of tags) scene.remove(t.o); tags.clear(); zoom = zoomT = 1; adsKind = null; adsK = 0; if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
   get xrOk() { return xrOk; },
   get xrWhy() { return xrWhy; },
   xrErr: '',
@@ -609,6 +622,7 @@ const View3D = {
   setWeapon(w) {
     if (heldId === w.id) return;
     if (held) camera.remove(held);
+    ropeFree();
     held = buildWeapon(w); heldId = w.id; held.scale.setScalar(.62); camera.add(held);
     held.traverse(o => { if (o.isMesh) o.renderOrder = 10; });
     swing = 0; kick = 0; throwHide = 0;
@@ -726,6 +740,30 @@ const View3D = {
         { const rest = bw.b.localToWorld(new THREE.Vector3(0, .03, bw.RZ)), nw = bw.b.localToWorld(np.clone()); if (rest.distanceToSquared(nw) > 1e-6) { bw.arrow.lookAt(k > .05 ? rest : aimPoint(30, new THREE.Vector3())); bw.arrow.rotateY(Math.PI); } } // 화살은 활 손잡이의 화살 받침을 지나요
       }
       const blade = held.getObjectByName('blade'); if (blade) blade.scale.x = blade.scale.z = 1 + Math.sin(now / 30) * .08;
+      const wp = held.userData.whip;
+      if (wp) {
+        held.updateMatrixWorld(true);
+        const R = rope || ropeMake(wp.color), a = wp.anchor.getWorldPosition(new THREE.Vector3());
+        const dir = new THREE.Vector3(0, 1, 0).transformDirection(wp.s.matrixWorld); // 손잡이가 가리키는 방향
+        if (!R.init) { for (let i = 0; i < WHIP_N; i++) { const v = a.clone().addScaledVector(dir, i * WHIP_L * .3).add(new THREE.Vector3(0, -i * WHIP_L * .9, 0)); R.p[i] = v; R.q[i] = v.clone(); } R.init = true; }
+        const sub = 3, h = Math.min(dt, .033) / sub, grav = -6 * h * h;
+        for (let st = 0; st < sub; st++) {
+          for (let i = 1; i < WHIP_N; i++) { const p = R.p[i], q = R.q[i], vx = (p.x - q.x) * .985, vy = (p.y - q.y) * .985, vz = (p.z - q.z) * .985; q.copy(p); p.x += vx; p.y += vy + grav; p.z += vz; }
+          R.p[0].copy(a); R.q[0].copy(a);
+          // 손잡이 근처는 뻣뻣하게 손잡이 방향을 따라가요
+          R.p[1].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L), .6); R.p[2].lerp(tmpV.copy(a).addScaledVector(dir, WHIP_L * 2), .25);
+          for (let it = 0; it < 8; it++) for (let i = 0; i < WHIP_N - 1; i++) {
+            const p0 = R.p[i], p1 = R.p[i + 1], d = tmpV2.subVectors(p1, p0), len = d.length() || 1e-6, diff = (len - WHIP_L) / len;
+            if (i === 0) p1.addScaledVector(d, -diff); else { p0.addScaledVector(d, diff * .5); p1.addScaledVector(d, -diff * .5); }
+          }
+        }
+        const up = new THREE.Vector3(0, 1, 0);
+        R.segs.forEach((m, i) => { const p0 = R.p[i], p1 = R.p[i + 1]; m.position.addVectors(p0, p1).multiplyScalar(.5); const d = tmpV2.subVectors(p1, p0); m.scale.set(1, d.length(), 1); m.quaternion.setFromUnitVectors(up, d.normalize()); });
+        const tipP = R.p[WHIP_N - 1], tipV = tipP.distanceTo(R.q[WHIP_N - 1]) / h;
+        R.tip.position.copy(tipP); R.tip.scale.setScalar(.04 + Math.min(.08, tipV * .004));
+        if (tipV > 18 && now - R.crackT > 250) { R.crackT = now; flash(tipP.clone(), wp.color, .05, 120); burst(tipP.clone(), wp.color, 8, 1.5, .05, 220); } // 끝이 소리 속도처럼 빨라지면 '딱'
+        R.group.visible = held.visible;
+      }
       const hd = held.getObjectByName('held'); if (hd) { hd.visible = throwHide < .5 && now > discOut; hd.rotation.z += .02; }
     }
     // 지속 광선
