@@ -7,14 +7,14 @@
 <meta name="claude:search" content="휴대폰 카메라로 친구들과 실제 공간에서 싸우는 AR 레이저 대전 웹 게임입니다. 방을 만들고 코드로 참가해 개인전, 팀전, 무기전을 하거나 혼자 드론과 싸우는 솔로 모드를 할 수 있어요. 돌격소총, 광선검, 표창 등 26가지 무기 중 두 개를 골라 싸웁니다. 레이저 태그, AR 슈팅 게임과 비슷해요.">
 <script>
 // 같은 주소로 열어도 항상 최신판: 서버의 최신 버전 번호를 확인하고, 다르면 새 버전으로 다시 열어요
-(function () { var V = "1797743580";
+(function () { var V = "1797743824";
   try { fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
     if (j && j.v && String(j.v) !== V && sessionStorage.getItem("przm-upd") !== String(j.v)) { sessionStorage.setItem("przm-upd", String(j.v)); location.replace(location.pathname + "?v=" + j.v + location.hash); }
   }).catch(function () { }); } catch (e) { } })();
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&display=swap">
-<link rel="stylesheet" href="css/style.css?v=1797743580">
+<link rel="stylesheet" href="css/style.css?v=1797743824">
 </head>
 <body>
 <div id="app">
@@ -161,11 +161,11 @@
 <div id="toast" class="toast"></div>
 </div>
 
-<script src="vendor/peerjs.min.js?v=1797743580"></script>
+<script src="vendor/peerjs.min.js?v=1797743824"></script>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/jsm/"}}</script>
 <script src="vendor/qrcode.js"></script>
-<script src="js/weapons.js?v=1797743580"></script>
-<script src="js/game.js?v=1797743580"></script>
-<script type="module" src="js/view3d.js?v=1797743580"></script>
+<script src="js/weapons.js?v=1797743824"></script>
+<script src="js/game.js?v=1797743824"></script>
+<script type="module" src="js/view3d.js?v=1797743824"></script>
 </body>
 </html>

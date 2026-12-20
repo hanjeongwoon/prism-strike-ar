@@ -897,7 +897,11 @@ const View3D = {
           const L = ud.tipLen * held.scale.x, th = Math.tan(camera.fov * D2R / 2), sx = X * .85, sy = -Y * .85 + (whip ? .25 : .2);
           const grip = tmpV.set(.06 + X * .02, -.16 - Y * .01, -.3);
           const zt = -(.3 + L * .75), T = tmpV2.set(sx * th * camera.aspect * -zt, sy * th * -zt, zt);
-          held.position.copy(grip); held.quaternion.setFromUnitVectors(ud.tipDir, T.sub(grip).normalize());
+          if (whip) { // 채찍: 손잡이(봉) 끝이 컨트롤러가 가리키는 화면 지점에 오도록 손 전체가 따라가요
+            const zt2 = -.6, E = tmpV2.set(sx * .75 * th * camera.aspect * -zt2, (sy * .75 - .1) * th * -zt2, zt2), sh = new THREE.Vector3(.14, -.4, -.1);
+            const d = E.clone().sub(sh).normalize(); grip.copy(E).addScaledVector(d, -L);
+            held.position.copy(grip); held.quaternion.setFromUnitVectors(ud.tipDir, d);
+          } else { held.position.copy(grip); held.quaternion.setFromUnitVectors(ud.tipDir, T.sub(grip).normalize()); }
         } else {
           held.rotation.set(-.12 - Y * .95 - s * .9, X * .5 + swingDir * s * .6, -X * .7 + swingDir * s * .5);
           held.position.x += -X * .03 - .05 - swingDir * s * .12; held.position.y += -Y * .06 - .02;
