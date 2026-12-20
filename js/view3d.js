@@ -704,6 +704,10 @@ const View3D = {
   get xrWhy() { return xrWhy; },
   xrErr: '',
   get xr() { return xrOn; },
+  // 휴대폰(카메라)의 공간 위치와 바라보는 방향(라디안). AR에서는 실제로 걸어 다닌 위치예요
+  camPose() { camera.updateMatrixWorld(); const p = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld), f = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld); return { x: p.x, y: p.y, z: p.z, yaw: Math.atan2(-f.x, -f.z), f: [f.x, f.y, f.z] }; },
+  toScreen(x, y, z) { camera.updateMatrixWorld(); const v = new THREE.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse); const behind = v.z > -.05; v.applyMatrix4(camera.projectionMatrix); const sx = (v.x + 1) / 2 * W, sy = (1 - v.y) / 2 * H; return { x: behind ? W - sx : sx, y: behind ? H - sy : sy, behind, vis: !behind && sx > 0 && sx < W && sy > 0 && sy < H }; },
+  get fov() { return camera.fov; },
   get scopeErr() { return scopeErr; },
   get scopeMode() { return scopeMode; },
   // 확대 화면이 까맣게 나오는 휴대폰을 위해 방식을 손으로 바꿔요: 복사 → 직접 → 확대 끔

@@ -77,6 +77,35 @@ const S = {
 const nick = $('#nick');
 nick.value = S.name;
 nick.addEventListener('input', () => { S.name = nick.value.trim(); store.set('nick', S.name); });
+// QR: 방 주소(#room=코드)를 QR로. 휴대폰 기본 카메라로 찍으면 바로 이 방으로 들어와요
+let qrCode = '';
+function drawQR(code) {
+  if (!code || code === qrCode || typeof qrcode !== 'function') return; qrCode = code;
+  try { const q = qrcode(0, 'M'); q.addData(location.origin + location.pathname + '#room=' + code); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch { $('#qrbox').classList.add('hide'); }
+}
+async function joinCode(code) {
+  code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5); if (code.length !== 5) return toast('QR에서 방 코드를 찾지 못했어요');
+  needName(); show('s-join'); $('#code-in').value = code; $('#b-enter').click();
+}
+// QR로 들어온 경우: 주소의 #room=코드 로 자동 참가
+addEventListener('load', () => { const m = location.hash.match(/room=([A-Z0-9]{5})/i); if (m) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => joinCode(m[1]), 600); } });
+// 앱 안에서 QR 찍기 (안드로이드 크롬의 BarcodeDetector)
+$('#b-scan').onclick = async () => {
+  const vEl = $('#scan-v');
+  if (!('BarcodeDetector' in window)) return toast('이 브라우저는 QR 찍기를 지원하지 않아요. 휴대폰 기본 카메라로 QR을 찍어 주세요');
+  if (vEl.srcObject) { vEl.srcObject.getTracks().forEach(t => t.stop()); vEl.srcObject = null; vEl.classList.add('hide'); return; }
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); vEl.srcObject = st; vEl.classList.remove('hide'); await vEl.play();
+    const det = new BarcodeDetector({ formats: ['qr_code'] });
+    const stop = () => { st.getTracks().forEach(t => t.stop()); vEl.srcObject = null; vEl.classList.add('hide'); };
+    const loop = async () => {
+      if (!vEl.srcObject) return;
+      try { const r = await det.detect(vEl); const raw = r[0]?.rawValue; if (raw) { const m = raw.match(/room=([A-Z0-9]{5})/i) || raw.match(/^([A-Z0-9]{5})$/i); if (m) { stop(); buzz(30); return joinCode(m[1]); } } } catch { }
+      setTimeout(loop, 250);
+    };
+    loop();
+  } catch { toast('카메라를 켜지 못했어요'); }
+};
 function needName() { if (!S.name) { S.name = '플레이어' + Math.floor(rnd(10, 99)); nick.value = S.name; store.set('nick', S.name); } }
 document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) show(g.dataset.go); });
 $('#b-create').onclick = () => { audio(); needName(); show('s-create'); };
@@ -166,11 +195,42 @@ const Net = {
   reset() { try { this.peer?.destroy(); } catch { } this.peer = null; this.isHost = false; this.conn = null; this.conns.clear(); Host.stop(); },
 };
 
+// ---------- 휴대폰끼리 위치 연동 ----------
+// 휴대폰마다 AR 좌표의 원점과 방향이 달라요. 모두 같은 자리에서 같은 방향을 보고 '기준점 맞추기'를 누르면
+// 그 순간의 위치·방향을 공통 원점으로 삼아, 서로의 위치를 같은 좌표로 주고받아요.
+const Link = {
+  cal: null, poses: new Map(), sendT: 0, tagT: 0,
+  reset() { this.cal = null; this.poses.clear(); },
+  calibrate() {
+    const v = V3w(); if (!v?.xr) { toast('AR 화면에서만 맞출 수 있어요'); return; }
+    const p = v.camPose(); this.cal = { x: p.x, y: p.y, z: p.z, yaw: p.yaw }; buzz([20, 40, 20]);
+    toast('기준점을 맞췄어요. 다른 사람도 같은 자리, 같은 방향에서 눌러 주세요', 3500);
+    $('#b-cal').textContent = '기준점 다시 맞추기';
+  },
+  toShared(x, y, z) { const c = this.cal, dx = x - c.x, dz = z - c.z, a = -c.yaw, co = Math.cos(a), si = Math.sin(a); return [dx * co + dz * si, y - c.y, -dx * si + dz * co]; },
+  toLocal(q) { const c = this.cal, a = c.yaw, co = Math.cos(a), si = Math.sin(a); return [q[0] * co + q[2] * si + c.x, q[1] + c.y, -q[0] * si + q[2] * co + c.z]; },
+  fresh(id) { const q = this.poses.get(id); return q && now() - q.t < 800 ? q : null; },
+  // 다른 사람들의 (내 AR 좌표 기준) 머리 위치
+  others() {
+    if (!this.cal) return [];
+    return S.players.filter(p => p.id !== S.myId && p.alive).map(p => { const q = this.fresh(p.id); return q ? { who: p, head: this.toLocal(q.p) } : null; }).filter(Boolean);
+  },
+  tick(t) {
+    const v = V3w(); if (!this.cal || !v?.xr || Game.kind !== 'multi' || !Game.on) return;
+    if (t - this.sendT > 100) { this.sendT = t; const p = v.camPose(); Net.send({ t: 'pose', p: this.toShared(p.x, p.y, p.z).map(n => Math.round(n * 1000) / 1000), yaw: Math.round((p.yaw - this.cal.yaw) * 1000) / 1000 }); }
+    if (t - this.tagT > 120) { // 상대 머리 위 무기도 위치 정보로 띄워요
+      this.tagT = t; const v3 = V3(), snap = v3?.snapCam?.(), c = v.camPose(); if (!snap) return;
+      for (const o of this.others()) { const w = WMAP[o.who.wid]; if (!w) continue; const sc = v.toScreen(o.head[0], o.head[1], o.head[2]); if (sc.behind) continue; v3.tagWeapon(o.who.id, w, sc.x, sc.y, { d: Math.hypot(o.head[0] - c.x, o.head[1] - c.y, o.head[2] - c.z) }, snap); }
+    }
+  },
+};
+
 // 방장 쪽 로직: 체력, 승패를 모두 여기서 판정
 const Host = {
   room: null, P: new Map(), timers: [], dot: null,
   init(code, mode, max, o = {}) { this.room = { code, mode, max, phase: 'lobby', time: clamp(o.time || MATCH_MS, 60000, 1800000), hp: clamp(o.hp || MAX_HP, 10, 500), respawn: !!o.respawn }; this.P.clear(); },
-  stop() { this.timers.forEach(clearTimeout); this.timers = []; clearInterval(this.dot); this.dot = null; this.room = null; this.P.clear(); },
+  stop() { this.timers.forEach(clearTimeout); this.timers = []; clearInterval(this.dot); this.dot = null; clearInterval(this.poseIv); this.poseIv = null; this.room = null; this.P.clear(); },
+  sendPoses() { const l = [...this.P.values()].filter(p => p.pose && now() - p.pose.t < 800).map(p => [p.id, p.pose.p, p.pose.yaw]); if (l.length) this.bc({ t: 'poses', l }); },
   accept(c) {
     c.on('data', d => this.handle(c.peer, d, c));
     c.on('close', () => { Net.conns.delete(c.peer); const p = this.P.get(c.peer); if (p) { this.P.delete(c.peer); this.feed(`${p.name} 님이 나갔어요`); this.state(); this.checkWin(); this.checkReady(); } });
@@ -205,6 +265,7 @@ const Host = {
     else if (d.t === 'loadout' && R.phase === 'loadout') { p.loadout = (d.w || []).filter(id => WMAP[id]).slice(0, 2); p.wid = p.loadout[0]; p.ready = true; this.state(); this.checkReady(); }
     else if (d.t === 'wpn' && p.loadout?.includes(d.id) && p.wid !== d.id) { p.wid = d.id; this.state(); }
     else if (d.t === 'hit') this.hit(p, d);
+    else if (d.t === 'pose' && Array.isArray(d.p) && d.p.length === 3 && d.p.every(n => isFinite(n) && Math.abs(n) < 500)) p.pose = { p: d.p.map(Number), yaw: +d.yaw || 0, t: now() };
     else if (d.t === 'start' && from === S.myId) this.start();
     else if (d.t === 'again' && from === S.myId) this.toLobby();
   },
@@ -226,6 +287,7 @@ const Host = {
       this.later(() => this.timeUp(), this.room.time);
       clearInterval(this.dot);
       this.dot = setInterval(() => this.burnTick(), 500);
+      clearInterval(this.poseIv); this.poseIv = setInterval(() => this.sendPoses(), 100);
     }, 3500);
   },
   hit(a, d) {
@@ -307,6 +369,7 @@ const Client = {
     else if (d.t === 'hurt' && d.id === S.myId) Game.hurt(+d.dmg || 0, String(d.by || ''));
     else if (d.t === 'status' && d.id === S.myId && d.kind === 'freeze') Game.freeze(+d.ms || 3000);
     else if (d.t === 'down') Game.down(d);
+    else if (d.t === 'poses' && Array.isArray(d.l)) { const t = now(); for (const [id, p, yaw] of d.l) if (id !== S.myId && Array.isArray(p)) Link.poses.set(id, { p, yaw, t }); }
   },
 };
 const me = () => S.players.find(p => p.id === S.myId);
@@ -325,7 +388,7 @@ function leaveAll() { Game.stop(); Net.reset(); S.phase = 'home'; S.room = null;
 // ---------- 대기실 ----------
 function renderLobby() {
   const R = S.room; if (!R) return;
-  $('#room-code').textContent = R.code || '-----';
+  $('#room-code').textContent = R.code || '-----'; drawQR(R.code);
   $('#lobby-mode').textContent = MODES[R.mode]?.name + ' 대기실';
   $('#pcount').textContent = `${S.players.length} / ${R.max}`;
   $('#rules').textContent = `경기 ${Math.round((R.time || MATCH_MS) / 60000)}분 · 체력 ${R.hp || MAX_HP} · ${R.respawn ? '20초 뒤 부활, 처치 수로 승부' : '부활 없음, 마지막 생존자 승리'}`;
@@ -583,7 +646,7 @@ const Game = {
     $('#feed').innerHTML = '';
     $('#b-device').classList.toggle('hide', !this.dev);
     $('#ws1').classList.toggle('hide', this.slots.length < 2);
-    $('#solo-row').classList.toggle('hide', kind !== 'solo'); $('.hpwrap').classList.toggle('hide', kind === 'solo');
+    $('#solo-row').classList.toggle('hide', kind !== 'solo'); $('#link-row').classList.toggle('hide', !(kind === 'multi' && V3w()?.xr)); $('.hpwrap').classList.toggle('hide', kind === 'solo');
     this.controls();
     show('s-game'); resize();
     this.setBanner('3', ms);
@@ -591,7 +654,7 @@ const Game = {
     const ld = $('#loading');
     const camOk = V3w()?.xr ? true : await this.camOn();
     if (window.View3D) View3D.grabOn = kind === 'multi' && !!V3w()?.xr;
-    if (kind === 'multi' && V3w()?.xr) this.later(() => this.checkXRGrab(), 3500);
+    if (kind === 'multi' && V3w()?.xr) { this.later(() => this.checkXRGrab(), 3500); if (!Link.cal) toast('위치 연동: 모두 같은 자리에서 같은 벽을 보고 \'기준점 맞추기\'를 눌러 주세요', 5000); }
     if (kind === 'multi') {
       if (!camOk) { ld.classList.remove('hide'); $('#load-t').textContent = '카메라를 켤 수 없어요. 브라우저 설정에서 카메라를 허용해 주세요. (상대를 맞히려면 카메라가 필요해요)'; }
       else if (!this.model) {
@@ -622,7 +685,7 @@ const Game = {
     if (!this.raf) { this.last = now(); this.raf = requestAnimationFrame(t => this.frame(t)); }
   },
   stop() {
-    this.on = false; this.live = false; this.trig = false;
+    this.on = false; this.live = false; this.trig = false; Link.reset(); $('#b-cal').textContent = '기준점 맞추기';
     cancelAnimationFrame(this.raf); this.raf = 0;
     window.View3D?.stop();
     this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; video.srcObject = null;
@@ -657,7 +720,7 @@ const Game = {
         this.tagWeapons(snap);
         const w = this.cur()?.w;
         const a = w && this.aimPerson(w);
-        this.aimInfo = a ? { ...a, who: a.p?.who || this.identify(a.b) } : null;
+        this.aimInfo = a ? { ...a, who: a.who || a.p?.who || this.identify(a.b) } : null;
       } catch { }
       this.detBusy = false;
     }
@@ -680,7 +743,7 @@ const Game = {
     return clamp(.48 * f / (bw * m.s), .5, 30); // 어깨 폭 약 48cm
   },
   tagWeapons(snap) {
-    const v3 = V3(); if (!v3 || !snap) return;
+    const v3 = V3(); if (!v3 || !snap || Link.cal) return; // 위치 연동 중이면 Link.tick이 위치로 띄워요
     const m = this.vmap();
     for (const p of this.persons) {
       const who = p.who && S.players.find(q => q.id === p.who.id);
@@ -705,6 +768,10 @@ const Game = {
         const dist = p.dist || this.personDist(p.b);
         if (!best || dist < best.dist) best = { b: p.b, dist, box: [X, Y, BW, BH], p };
       }
+    }
+    if (best && Link.cal) { // 위치 연동 중이면 상자 안에 위치가 찍히는 사람이 누구인지로 알아봐요 (옷 색보다 정확해요)
+      const [X, Y, BW, BH] = best.box, v = V3w(); let bd = 1e9;
+      for (const o of Link.others()) { const sc = v.toScreen(o.head[0], o.head[1] - .45, o.head[2]); if (sc.behind) continue; const dx = Math.max(0, Math.abs(sc.x - (X + BW / 2)) - BW / 2), dy = Math.max(0, Math.abs(sc.y - (Y + BH / 2)) - BH / 2), d = Math.hypot(dx, dy); if (d < BW * .6 && d < bd) { bd = d; best.who = o.who; } }
     }
     return best;
   },
@@ -943,7 +1010,23 @@ const Game = {
     return d && d < dist - .5 && d < dist * .85 ? d : 0;
   },
   reach(w) { return w.fire === 'melee' && this.kind === 'solo' ? w.range * 1.5 : w.range; },
-  target(w) { return this.kind === 'solo' ? this.aimDrone(w) : this.aimPerson(w); },
+  target(w) { return this.kind === 'solo' ? this.aimDrone(w) : this.aimPerson(w) || this.aimPose(w); },
+  // 위치 연동으로 맞히기: 조준선이 상대 몸(머리~다리)을 지나가는지 공간에서 직접 계산해요 (카메라가 사람을 못 찾아도 돼요)
+  aimPose(w) {
+    const v = V3w(), os = Link.others(); if (!os.length) return null;
+    const c = v.camPose(), f = c.f, th = Math.tan((v.fov || 60) * Math.PI / 360), ang = Math.atan(this.aimTol(w, 6) / (H / 2) * th);
+    let best = null;
+    for (const o of os) {
+      let hit = null;
+      for (const dy of [0, -.35, -.75, -1.15]) { // 머리, 가슴, 허리, 다리
+        const vx = o.head[0] - c.x, vy = o.head[1] + dy - c.y, vz = o.head[2] - c.z, al = vx * f[0] + vy * f[1] + vz * f[2]; if (al < .3) continue;
+        const px = vx - f[0] * al, py = vy - f[1] * al, pz = vz - f[2] * al, perp = Math.hypot(px, py, pz);
+        if (perp < (dy ? .24 : .14) + al * Math.tan(ang) && (!hit || al < hit)) hit = al;
+      }
+      if (hit && (!best || hit < best.dist)) best = { dist: hit, who: o.who, b: null, pose: true };
+    }
+    return best;
+  },
   shoot(s, t) {
     this.lastShotT = now();
     const w = s.w; s.last = t;
@@ -982,7 +1065,7 @@ const Game = {
       delay ? setTimeout(go, delay) : go();
       return;
     }
-    const who = tg.p?.who || this.identify(tg.b);
+    const who = tg.who || tg.p?.who || (tg.b ? this.identify(tg.b) : null);
     if (who && this.isMate(who)) { if (!quiet) this.float('같은 편이에요', '#34d1ff'); return; }
     if (!who) { if (!quiet && S.players.filter(p => p.id !== S.myId && p.alive).length > 1) this.float('누군지 식별 못 함', '#ffd23d'); return; }
     const go = () => { Net.send({ t: 'hit', target: who.id, dmg, w: w.id }); this.hitMark(dmg, quiet, who.name); };
@@ -1010,7 +1093,7 @@ const Game = {
     }
     if (this.endAt && this.kind === 'solo' && t > this.endAt) this.soloOver(false);
     if (v3) { v3.beam(this.beamOn, this.cur()?.w); if (this.kind === 'solo') v3.syncDrones(this.drones, t); v3.render(t); }
-    this.draw(t); this.hud(t);
+    Link.tick(t); this.draw(t); this.hud(t);
     if (!V3w()?.xr) this.raf = requestAnimationFrame(tt => this.frame(tt));
   },
   draw(t) {
@@ -1028,7 +1111,7 @@ const Game = {
         ctx.beginPath();
         [[X, Y, 1, 1], [X + BW, Y, -1, 1], [X, Y + BH, 1, -1], [X + BW, Y + BH, -1, -1]].forEach(([a, b, sx, sy]) => { ctx.moveTo(a + sx * L, b); ctx.lineTo(a, b); ctx.lineTo(a, b + sy * L); });
         ctx.stroke();
-        const who = p.who && S.players.find(q => q.id === p.who.id);
+        const who = !Link.cal && p.who && S.players.find(q => q.id === p.who.id); // 위치 연동 중이면 이름표는 아래에서 위치로 그려요
         if (who) {
           const team = MODES[S.room?.mode]?.teams, mine = team && who.team === me()?.team;
           const c = team ? (who.team === 'A' ? '#ff5a47' : '#34d1ff') : hsvCss(who.col);
@@ -1042,6 +1125,7 @@ const Game = {
           ctx.fillStyle = c; ctx.fillRect(bx + 1, by - 13, (bw - 2) * clamp(who.hp / (S.room?.hp || MAX_HP), 0, 1), 6);
         }
       }
+      if (Link.cal) this.drawLinkTags();
     }
     const gx = W * .78, gy = H + 10;
     if (this.beamOn && !v3) {
@@ -1064,6 +1148,26 @@ const Game = {
       ctx.globalAlpha = 1;
     }
     if (this.ads) this.drawSight(t);
+  },
+  // 위치 연동 이름표: 상대 머리 위에 이름과 체력, 화면 밖이면 가장자리에 방향 화살표
+  drawLinkTags() {
+    const v = V3w(), c = v.camPose(), team = MODES[S.room?.mode]?.teams;
+    for (const o of Link.others()) {
+      const who = o.who, mine = team && who.team === me()?.team, col = team ? (who.team === 'A' ? '#ff5a47' : '#34d1ff') : hsvCss(who.col);
+      const d = Math.hypot(o.head[0] - c.x, o.head[1] - c.y, o.head[2] - c.z), sc = v.toScreen(o.head[0], o.head[1] + .28, o.head[2]);
+      ctx.font = '700 14px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center';
+      const label = `${who.name}${mine ? ' (우리 팀)' : ''} · ${d.toFixed(1)}m`;
+      if (sc.vis) {
+        const tw = ctx.measureText(label).width + 14, bw = 80, x = sc.x, y = Math.max(120, sc.y);
+        ctx.fillStyle = '#000a'; ctx.fillRect(x - tw / 2, y - 34, tw, 20); ctx.fillStyle = '#fff'; ctx.fillText(label, x, y - 19);
+        ctx.fillStyle = '#000a'; ctx.fillRect(x - bw / 2, y - 10, bw, 7); ctx.fillStyle = col; ctx.fillRect(x - bw / 2 + 1, y - 9, (bw - 2) * clamp(who.hp / (S.room?.hp || MAX_HP), 0, 1), 5);
+        ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 8); ctx.fill();
+      } else { // 화면 밖: 가장자리 화살표
+        const ax = sc.x - W / 2, ay = sc.y - H / 2, k = Math.min((W / 2 - 26) / Math.max(1, Math.abs(ax)), (H / 2 - 120) / Math.max(1, Math.abs(ay))), x = W / 2 + ax * k, y = H / 2 + ay * k, an = Math.atan2(ay, ax);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(an); ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -10); ctx.lineTo(-8, 10); ctx.fill(); ctx.restore();
+        ctx.font = '700 12px "Noto Sans KR",sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText(who.name, clamp(x - Math.cos(an) * 26, 30, W - 30), y - Math.sin(an) * 22 + 4);
+      }
+    }
   },
   drawSight(t) {
     const w = this.cur()?.w, id = sightOf(w); if (!id) return;
@@ -1318,6 +1422,7 @@ $('#b-boss').onclick = () => { if (!Game.live) return; if (Game.drones.some(d =>
   pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
 }
 $('#b-device').onclick = () => Game.useDevice();
+$('#b-cal').onclick = () => Link.calibrate();
 { // 스코프로 볼 때 화면을 두 번 탭하면 확대 방식을 바꿔요 (휴대폰마다 되는 방식이 달라요)
   let lastTap = 0;
   $('#s-game').addEventListener('pointerdown', e => {
@@ -1343,7 +1448,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') Game.yaw = (Game.yaw + 10) % 360;
 });
 addEventListener('keyup', e => { if (e.code === 'Space') Game.release(); });
-window.PRZM = { Game, S };
+window.PRZM = { Game, S, Link, Net };
 addEventListener('error', e => { if (V3w()?.xr) toast('오류: ' + e.message, 6000); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { Game.trig = false; } });
 }
