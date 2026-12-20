@@ -927,6 +927,11 @@ const Game = {
     if (on) buzz(8);
     if (on && V3w()?.xr && ['scope', 'rail', 'acog'].includes(k)) setTimeout(() => { const e = V3w()?.scopeErr; if (this.ads && e) toast('스코프 확대를 못 했어요: ' + e, 4000); }, 600);
   },
+  blocked(dist) {
+    const v = V3w(); if (!v?.xr || !v.depthOn) return 0;
+    const d = v.depthIn(.48, .48, .52, .52);
+    return d && d < dist - .5 && d < dist * .85 ? d : 0;
+  },
   reach(w) { return w.fire === 'melee' && this.kind === 'solo' ? w.range * 1.5 : w.range; },
   target(w) { return this.kind === 'solo' ? this.aimDrone(w) : this.aimPerson(w); },
   shoot(s, t) {
@@ -943,6 +948,9 @@ const Game = {
     else if (w.fire === 'melee') this.fx.push({ k: 'slash', t, life: 220, c: w.color, dir: Math.random() < .5 ? 1 : -1 });
     else if (w.fire === 'throw') this.fx.push({ k: 'proj', t, life: inRange ? tg.dist / w.speed * 1000 : 450, c: w.color, w: w.id });
     else this.fx.push({ k: 'tracer', t, life: 110, c: w.color });
+    // 장애물: AR 깊이 측정으로 조준점 바로 앞에 벽·물건이 있으면 막혀요
+    const wall = inRange ? this.blocked(tg.dist) : 0;
+    if (wall) { if (w.fire !== 'melee') V3()?.impact(wall, '#cfd8dc'); this.float('장애물에 막혔어요', '#cfd8dc'); return; }
     if (!inRange) { if (tg && w.fire === 'melee') this.float('너무 멀어요', '#fff'); else if (tg) this.float('사거리 밖', '#fff'); return; }
     const delay = w.fire === 'throw' ? tg.dist / w.speed * 1000 : 0;
     this.land(w, tg, dmg, delay);

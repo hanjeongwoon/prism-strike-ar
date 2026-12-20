@@ -233,10 +233,26 @@ function buildWeapon(w) {
     }
     case '활': {
       if (w.id === 'bow') {
-        const arc = mesh(new THREE.TorusGeometry(.32, .012, 8, 40, Math.PI * .9), M.light, 0, 0, -.2, 0, Math.PI / 2, Math.PI / 2 - Math.PI * .45); g.add(arc);
-        g.add(mesh(new THREE.TorusGeometry(.32, .016, 8, 40, Math.PI * .9), G, 0, 0, -.2, 0, Math.PI / 2, Math.PI / 2 - Math.PI * .45));
-        const arrow = mesh(cyl(.006, .006, .6), G2, 0, 0, -.18, Math.PI / 2); arrow.name = 'arrow'; g.add(arrow);
-        g.rotation.z = -.3;
+        // 리커브 활: 손잡이(라이저) + 위아래 날개 + 시위 + 화살. 시위를 당기면 날개가 휘고 화살이 뒤로 와요
+        const RZ = -.46, b = new THREE.Group(); b.name = 'bowRig'; g.add(b);
+        b.add(mesh(RB(.03, .16, .045, .012), M.grip, 0, 0, RZ)); // 손잡이
+        b.add(mesh(RB(.012, .02, .03, .004), G, 0, .03, RZ - .02)); // 화살 받침
+        const limbs = [1, -1].map(sy => {
+          const piv = new THREE.Group(); piv.position.set(0, sy * .07, RZ); b.add(piv);
+          const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, sy * .12, -.015), new THREE.Vector3(0, sy * .24, .03), new THREE.Vector3(0, sy * .29, .1), new THREE.Vector3(0, sy * .3, .14)]);
+          piv.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, .011, 6), M.light));
+          piv.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, .014, 6), G));
+          const tip = new THREE.Object3D(); tip.position.set(0, sy * .3, .14); piv.add(tip);
+          return { piv, tip, sy };
+        });
+        const strMat = new THREE.MeshBasicMaterial({ color: 0xe8f4ff });
+        const strs = [0, 1].map(() => { const m = new THREE.Mesh(cyl(.003, .003, 1, 5), strMat); b.add(m); return m; });
+        const arrow = new THREE.Group(); arrow.name = 'bowArrow'; b.add(arrow);
+        arrow.add(mesh(cyl(.004, .004, .62, 8), M.light, 0, 0, -.31, Math.PI / 2));
+        arrow.add(mesh(new THREE.ConeGeometry(.011, .045, 8), G2, 0, 0, -.64, -Math.PI / 2));
+        [0, 1, 2].forEach(i => { const f = mesh(new THREE.BoxGeometry(.001, .018, .06), G, 0, 0, -.04); f.rotation.z = i * Math.PI * 2 / 3; arrow.add(f); });
+        g.userData.bow = { limbs, strs, arrow, b, RZ };
+        b.rotation.set(0, .45, -.22, 'YXZ'); b.position.set(-.12, .25, .02); b.scale.setScalar(.62);
       } else {
         g.add(mesh(RB(.06, .06, .4, .01), M.gun, 0, 0, -.2));
         g.add(mesh(new THREE.TorusGeometry(.2, .012, 8, 30, Math.PI), M.light, 0, 0, -.36, -Math.PI / 2, 0, 0));
@@ -254,7 +270,7 @@ function buildWeapon(w) {
       muzzle.position.set(0, 0, -.46);
     }
   }
-  g.userData = { muzzle, w };
+  g.userData = { ...g.userData, muzzle, w };
   return g;
 }
 function throwModel(w) {
@@ -326,6 +342,23 @@ const beamGeo = cyl(1, 1, 1, 8); beamGeo.translate(0, .5, 0); beamGeo.rotateX(Ma
 const headMat = c => new THREE.SpriteMaterial({ map: sparkTex, color: fxCol(c, 5), transparent: true, depthWrite: false, blending: fxBlend() });
 let tracerN = 0;
 const ballGeo = new THREE.SphereGeometry(1, 12, 8);
+// 활·석궁: 진짜 화살이 날아가요 (살짝 포물선, 빛 꼬리)
+function shootArrow(w, dist) {
+  bowShotT = performance.now(); kick = w.id === 'xbow' ? .6 : .15;
+  camera.updateMatrixWorld();
+  const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()), from = aimPoint(.5, new THREE.Vector3()).lerp(muzzleWorld(new THREE.Vector3()), .5);
+  const a = new THREE.Group();
+  a.add(mesh(cyl(.004, .004, .62, 8), new THREE.MeshBasicMaterial({ color: 0xdfe8ee }), 0, 0, -.31, Math.PI / 2));
+  a.add(mesh(new THREE.ConeGeometry(.012, .05, 8), new THREE.MeshBasicMaterial({ color: fxCol(w.color, 3) }), 0, 0, -.64, -Math.PI / 2));
+  scene.add(a);
+  const d = from.distanceTo(to), life = Math.max(180, d / 45 * 1000), drop = Math.min(.6, d * .012), p = new THREE.Vector3(), q = new THREE.Vector3();
+  tracer(from, to, w.color, .006, 45);
+  fx.push({ o: a, t: performance.now(), life, upd(k) {
+    p.lerpVectors(from, to, k); p.y += Math.sin(k * Math.PI) * drop * .5 - k * k * drop * .2;
+    q.lerpVectors(from, to, Math.min(1, k + .02)); q.y += Math.sin(Math.min(1, k + .02) * Math.PI) * drop * .5 - (k + .02) ** 2 * drop * .2;
+    a.position.copy(p); if (q.distanceToSquared(p) > 1e-8) { a.lookAt(q); a.rotateY(Math.PI); }
+  } });
+}
 function tracer(from, to, color, width, speed = 70, parent = scene) {
   tracerN++;
   width = fxW(width);
@@ -354,6 +387,7 @@ function bolt(from, to, color, width = .012, life = 120, parent = scene) {
 
 // ---------- 상태 ----------
 let padX = 0, padY = 0, padOn = false, padSX = 0, padSY = 0;
+let bowShotT = -1e9;
 let held = null, heldId = '', kick = 0, swing = 0, swingDir = 1, throwHide = 0, reloadT = 0, reloadDur = 1, chargeK = 0, spinV = 0, beamOn = false, beamMesh = null, last = performance.now();
 const droneMeshes = new Map();
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
@@ -567,6 +601,7 @@ const View3D = {
     return { x, y, r, vis: x > -r && x < W + r && y > -r && y < H + r, dy };
   },
   fire(w, dist) {
+    if (w.id === 'bow' || w.id === 'xbow') return shootArrow(w, dist);
     kick = 1;
     camera.updateMatrixWorld(); const to = aimPoint(Math.min(dist || 40, 60), new THREE.Vector3()); // 쏜 순간의 방향으로 공간에 고정
     // 시선과 거의 같은 선에서 출발해야 화면을 돌려도 휘어 보이지 않아요
@@ -646,7 +681,21 @@ const View3D = {
       held.visible = !(adsK > .85 && (adsKind === 'scope' || adsKind === 'rail' || adsKind === 'acog'));
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
       held.children.forEach(ch => { if (ch.name === 'coil') ch.material.color.setScalar(1 + chargeK * 5); });
-      const ar = held.getObjectByName('arrow'); if (ar) ar.position.z = (w.id === 'bow' ? -.18 : -.25) + chargeK * .12;
+      const ar = held.getObjectByName('arrow'); if (ar) ar.position.z = -.25 + chargeK * .12;
+      const bw = held.userData.bow;
+      if (bw) { // 활: 당긴 정도(k)만큼 날개가 휘고 시위가 화살 끝을 잡고 뒤로
+        const since = now - bowShotT, rel = since < 380 ? Math.exp(-since / 70) * Math.cos(since / 22) : 0; // 놓은 뒤 시위 떨림
+        const k = Math.max(0, chargeK), flex = k * .22 - rel * .05;
+        bw.limbs.forEach(l => l.piv.rotation.x = l.sy * flex);
+        held.updateMatrixWorld(true);
+        const tl = bw.limbs.map(l => bw.b.worldToLocal(l.tip.getWorldPosition(new THREE.Vector3())));
+        const nockZ = (tl[0].z + tl[1].z) / 2 + k * .3 - rel * .03; // 쉬면 시위가 일자, 당기면 뒤로
+        const np = new THREE.Vector3(0, .03, nockZ);
+        bw.strs.forEach((m, i) => { const tp = tl[i]; m.position.copy(tp).add(np).multiplyScalar(.5); m.scale.set(1, tp.distanceTo(np), 1); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), np.clone().sub(tp).normalize()); });
+        bw.arrow.position.set(0, .03, nockZ); bw.arrow.visible = since > 450 || k > 0;
+        { const ap = bw.arrow.getWorldPosition(new THREE.Vector3()); bw.arrow.lookAt(aimPoint(30, new THREE.Vector3())); bw.arrow.rotateY(Math.PI); bw.arrow.position.copy(bw.b.worldToLocal(ap)); } // 화살은 항상 조준점을 향해요
+        held.rotation.z += -k * .05; held.position.z += k * .03; // 당길수록 몸 쪽으로
+      }
       const blade = held.getObjectByName('blade'); if (blade) blade.scale.x = blade.scale.z = 1 + Math.sin(now / 30) * .08;
       const hd = held.getObjectByName('held'); if (hd) { hd.visible = throwHide < .5; hd.rotation.z += .02; }
     }
