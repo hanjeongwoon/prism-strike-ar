@@ -822,6 +822,7 @@ const Game = {
     $('#b-aim').classList.toggle('on', on); $('#xh').classList.toggle('ads', on);
     V3()?.aim(on ? k : null, on ? SIGHTS[k].z : 1);
     if (on) buzz(8);
+    if (on && V3w()?.xr && ['scope', 'rail', 'acog'].includes(k)) setTimeout(() => { const e = V3w()?.scopeErr; if (this.ads && e) toast('스코프 확대를 못 했어요: ' + e, 4000); }, 600);
   },
   reach(w) { return w.fire === 'melee' && this.kind === 'solo' ? w.range * 1.5 : w.range; },
   target(w) { return this.kind === 'solo' ? this.aimDrone(w) : this.aimPerson(w); },
@@ -940,7 +941,7 @@ const Game = {
     const a = Math.min(1, (t - this.adsT) / 160), cx = W / 2, cy = H / 2, m = Math.min(W, H), red = '#ff3b30';
     ctx.save(); ctx.globalAlpha = a; ctx.lineCap = 'round';
     const glowDot = (x, y, r, c) => { ctx.shadowColor = c; ctx.shadowBlur = 8; ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.shadowBlur = 0; };
-    const mask = (R, alpha) => { ctx.fillStyle = `rgba(0,0,0,${alpha})`; ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(cx, cy, R, 0, 7, true); ctx.fill('evenodd'); };
+    const mask = (R, alpha) => { ctx.fillStyle = `rgba(0,0,0,${alpha})`; ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.moveTo(cx + R, cy); ctx.arc(cx, cy, R, 0, Math.PI * 2, true); ctx.closePath(); ctx.fill('evenodd'); };
     if (k === 'scope' || k === 'rail') {
       const R = m * .46; mask(R, 1);
       const g = ctx.createRadialGradient(cx, cy, R * .75, cx, cy, R); g.addColorStop(0, '#0000'); g.addColorStop(1, '#000d'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();

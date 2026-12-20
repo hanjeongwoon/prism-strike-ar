@@ -63,6 +63,7 @@ function fitVideo() {
   vtex.repeat.set(rx, ry); vtex.offset.set((1 - rx) / 2, (1 - ry) / 2);
 }
 
+let scopeZ = 1;
 let W = 1, H = 1, zoom = 1, zoomT = 1, baseFov = 62, adsK = 0, adsKind = null;
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -369,6 +370,49 @@ const ZERO = new THREE.Vector3(), xrOrigin = new THREE.Vector3();
 function muzzleWorld(out) { if (held) held.userData.muzzle.getWorldPosition(out); else out.set(0, -.3, -.5).applyQuaternion(camera.quaternion).add(camera.position); return out; }
 function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camera.quaternion).add(camera.position); }
 
+// ---------- AR 스코프 확대: 휴대폰 카메라 영상(camera-access)과 3D를 배율만큼 키워 스코프 원 안에 그려요 ----------
+const SCOPE_R = { scope: .46, rail: .46, acog: .34 };
+const camTex = new THREE.Texture();
+let xrBinding = null, scopeRT = null, scopeErr = '';
+const zc = new THREE.PerspectiveCamera(); zc.matrixAutoUpdate = false; zc.matrixWorldAutoUpdate = false;
+const scopeMat = new THREE.ShaderMaterial({
+  uniforms: { cam: { value: camTex }, ov: { value: null }, z: { value: 4 }, asp: { value: new THREE.Vector2(1, 1) }, R: { value: .4 } },
+  vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader: `uniform sampler2D cam;uniform sampler2D ov;uniform float z;uniform vec2 asp;uniform float R;varying vec2 vUv;
+    void main(){vec2 p=(vUv-.5)*asp;if(length(p)>R)discard;
+      vec3 c=texture2D(cam,.5+(vUv-.5)/z).rgb;vec4 o=texture2D(ov,vUv);
+      gl_FragColor=vec4(pow(o.rgb,vec3(1./2.2))+c*(1.-o.a),1.);}`,
+  depthTest: false, depthWrite: false,
+});
+const scopeScene = new THREE.Scene(), scopeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+{ const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), scopeMat); q.frustumCulled = false; scopeScene.add(q); }
+function scopeXR() {
+  const frame = renderer.xr.getFrame(), ref = renderer.xr.getReferenceSpace();
+  const view = frame?.getViewerPose(ref)?.views?.[0];
+  if (!view?.camera || typeof XRWebGLBinding === 'undefined') { scopeErr = '이 휴대폰은 AR 확대 미지원'; return; }
+  xrBinding ||= new XRWebGLBinding(xrSession, renderer.getContext());
+  const glTex = xrBinding.getCameraImage(view.camera); if (!glTex) return;
+  const pr = renderer.properties.get(camTex); pr.__webglTexture = glTex; pr.__webglInit = true;
+  const target = renderer.getRenderTarget(), vw = view.camera.width, vh = view.camera.height;
+  if (!scopeRT || scopeRT.width !== vw || scopeRT.height !== vh) { scopeRT?.dispose(); scopeRT = new THREE.WebGLRenderTarget(vw, vh); }
+  // 같은 자리, 같은 방향에서 화각만 배율만큼 좁힌 카메라
+  const sub = renderer.xr.getCamera().cameras[0];
+  zc.matrixWorld.copy(sub.matrixWorld); zc.matrixWorldInverse.copy(sub.matrixWorldInverse); zc.projectionMatrix.copy(sub.projectionMatrix);
+  const e = zc.projectionMatrix.elements; for (const i of [0, 4, 8, 12, 1, 5, 9, 13]) e[i] *= scopeZ;
+  zc.projectionMatrixInverse.copy(zc.projectionMatrix).invert();
+  const wasAuto = renderer.autoClear;
+  renderer.xr.enabled = false;
+  try {
+    renderer.setRenderTarget(scopeRT); renderer.autoClear = true; renderer.render(scene, zc);
+    renderer.setRenderTarget(target); renderer.autoClear = false;
+    scopeMat.uniforms.ov.value = scopeRT.texture; scopeMat.uniforms.z.value = scopeZ;
+    scopeMat.uniforms.asp.value.set(W / H, 1); scopeMat.uniforms.R.value = SCOPE_R[adsKind] * Math.min(W, H) / H;
+    renderer.render(scopeScene, scopeCam);
+    scopeErr = '';
+  } catch (err) { scopeErr = String(err?.message || err); }
+  finally { renderer.xr.enabled = true; renderer.autoClear = wasAuto; renderer.setRenderTarget(target); }
+}
+
 const View3D = {
   ready: true,
   get gyro() { return useGyro; },
@@ -387,11 +431,12 @@ const View3D = {
   get xrWhy() { return xrWhy; },
   xrErr: '',
   get xr() { return xrOn; },
+  get scopeErr() { return scopeErr; },
   // 버튼을 누른 바로 그 순간에 불러야 해요 (브라우저 규칙)
   startXR(onFrame, onEnd) {
     if (!xrOk) return Promise.resolve(false);
     const root = document.getElementById('s-game');
-    return navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local'], optionalFeatures: ['dom-overlay'], domOverlay: { root } })
+    return navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local'], optionalFeatures: ['dom-overlay', 'camera-access'], domOverlay: { root } })
       .then(async ses => {
         renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local');
         await renderer.xr.setSession(ses);
@@ -400,7 +445,8 @@ const View3D = {
         canvasHome = canvas.parentNode; canvasNext = canvas.nextSibling; document.body.appendChild(canvas); canvas.style.display = 'block';
         scene.background = null; arena.visible = false;
         renderer.setAnimationLoop(t => xrFrameCb?.(t));
-        ses.addEventListener('end', () => { xrOn = false; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); if (canvasHome) { canvasHome.insertBefore(canvas, canvasNext); canvasHome = null; } canvas.style.display = active ? 'block' : 'none'; onEnd?.(); });
+        xrBinding = null;
+        ses.addEventListener('end', () => { xrOn = false; xrBinding = null; xrSession = null; renderer.setAnimationLoop(null); renderer.xr.enabled = false; root.classList.remove('xr'); if (canvasHome) { canvasHome.insertBefore(canvas, canvasNext); canvasHome = null; } canvas.style.display = active ? 'block' : 'none'; onEnd?.(); });
         return true;
       }).catch(e => { View3D.xrErr = (e?.name || '') + ' ' + (e?.message || e); return false; });
   },
@@ -432,7 +478,7 @@ const View3D = {
     t.seen = performance.now();
   },
   get zoom() { return xrOn ? 1 : zoom; },
-  aim(kind, z) { adsKind = kind; zoomT = xrOn ? 1 : z || 1; },
+  aim(kind, z) { adsKind = kind; scopeZ = z || 1; zoomT = xrOn ? 1 : z || 1; },
   setLook(yaw, pitch) { manualYaw = yaw; manualPitch = pitch; },
   setWeapon(w) {
     if (heldId === w.id) return;
@@ -556,7 +602,7 @@ const View3D = {
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
     if (xrOn) {
-      try { renderer.render(scene, camera); View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
+      try { renderer.render(scene, camera); if (adsK > .85 && SCOPE_R[adsKind]) scopeXR(); View3D.dbg = `XR 그리기 ${renderer.info.render.calls}개 · 효과 ${fx.length} · 총알 ${tracerN} · 카메라 ${camera.position.toArray().map(v => v.toFixed(1)).join(',')} · 화각 ${camera.fov.toFixed(0)} · 무기 ${held ? 'O' : 'X'}`; }
       catch (e) { View3D.dbg = 'XR 오류: ' + (e?.message || e); }
     } else if (PLAIN) renderer.render(scene, camera); else composer.render();
   },
