@@ -57,17 +57,19 @@ let vtex = null;
 function fitVideo() {
   if (!vtex || !video.videoWidth) return;
   const ia = video.videoWidth / video.videoHeight, sa = W / H;
-  vtex.repeat.set(1, 1); vtex.offset.set(0, 0);
-  if (sa > ia) { vtex.repeat.y = ia / sa; vtex.offset.y = (1 - vtex.repeat.y) / 2; }
-  else { vtex.repeat.x = sa / ia; vtex.offset.x = (1 - vtex.repeat.x) / 2; }
+  let rx = 1, ry = 1;
+  if (sa > ia) ry = ia / sa; else rx = sa / ia;
+  rx /= zoom; ry /= zoom; // 조준 배율만큼 카메라 영상도 확대
+  vtex.repeat.set(rx, ry); vtex.offset.set((1 - rx) / 2, (1 - ry) / 2);
 }
 
-let W = 1, H = 1;
+let W = 1, H = 1, zoom = 1, zoomT = 1, baseFov = 62, adsK = 0, adsKind = null;
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .75, 0.45, 1.0);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+function applyZoom() { camera.fov = 2 * Math.atan(Math.tan(baseFov * D2R / 2) / zoom) / D2R; camera.updateProjectionMatrix(); fitVideo(); }
 function resize() {
   if (renderer.xr.isPresenting) return; // AR 중에는 크기를 AR이 정해요
   W = innerWidth; H = innerHeight;
@@ -77,7 +79,7 @@ function resize() {
   bloom.resolution.set(W / 2, H / 2);
   camera.aspect = W / H;
   // 휴대폰 카메라의 세로 화각과 비슷하게
-  camera.fov = W < H ? 64 : 44; camera.updateProjectionMatrix();
+  baseFov = W < H ? 64 : 44; applyZoom();
   fitVideo();
 }
 addEventListener('resize', resize); resize();
@@ -357,6 +359,7 @@ const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 let manualYaw = 0, manualPitch = 0, useGyro = false, active = false, mode = 'solo', camVideo = false;
 // ---------- WebXR AR (안드로이드 ARCore): 실제 화각과 위치·회전을 추적 ----------
 let canvasHome = null, canvasNext = null;
+const tags = new Map();
 let xrOk = false, xrOn = false, xrSession = null, xrFrameCb = null;
 let xrWhy = !window.isSecureContext ? 'https가 아님' : !navigator.xr ? '이 브라우저는 WebXR 미지원' : '확인 중';
 navigator.xr?.isSessionSupported?.('immersive-ar').then(v => { xrOk = !!v; xrWhy = v ? '사용 가능' : '이 기기/브라우저는 AR 미지원'; }).catch(e => { xrWhy = '확인 실패: ' + (e?.name || e); });
@@ -379,7 +382,7 @@ const View3D = {
     video.addEventListener('loadedmetadata', fitVideo);
     useGyro = false; ori.has = false;
   },
-  stop() { if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
+  stop() { for (const [, t] of tags) scene.remove(t.o); tags.clear(); zoom = zoomT = 1; adsKind = null; adsK = 0; if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
   get xrOk() { return xrOk; },
   get xrWhy() { return xrWhy; },
   xrErr: '',
@@ -401,6 +404,35 @@ const View3D = {
         return true;
       }).catch(e => { View3D.xrErr = (e?.name || '') + ' ' + (e?.message || e); return false; });
   },
+  distTo(yaw, pitch, dist) { return dirFrom(yaw, pitch, dist).distanceTo(camera.position); },
+  snapCam() { camera.updateMatrixWorld(); return { q: camera.quaternion.clone(), p: camera.position.clone(), fov: camera.fov, W, H }; },
+  // 상대 머리 위 무기: 화면 위치 + 실제 크기(키 1.7m 또는 어깨 폭)로 거리를 재서 공간에 고정
+  tagWeapon(id, w, sx, sy, size, snap) {
+    const th = Math.tan(snap.fov * D2R / 2), pxPerM1 = snap.H / (2 * th); // 1m 거리에서 1m가 차지하는 화면 픽셀
+    const dist = THREE.MathUtils.clamp(size.h ? size.hm * pxPerM1 / size.h : size.wm * pxPerM1 / size.w, .8, 25);
+    const nx = (sx / snap.W) * 2 - 1, ny = 1 - (sy / snap.H) * 2;
+    const dir = new THREE.Vector3(nx * th * snap.W / snap.H, ny * th, -1).normalize().applyQuaternion(snap.q);
+    const head = snap.p.clone().addScaledVector(dir, dist / Math.max(.3, -new THREE.Vector3(nx * th * snap.W / snap.H, ny * th, -1).normalize().z));
+    const target = head.add(new THREE.Vector3(0, Math.max(.26, 100 * dist / pxPerM1), 0)); // 이름표(약 55px) 위로 비켜서
+    let t = tags.get(id);
+    if (!t || t.wid !== w.id) {
+      if (t) scene.remove(t.o);
+      const o = new THREE.Group(), gun = buildWeapon(w);
+      const box = new THREE.Box3().setFromObject(gun), sz = box.getSize(new THREE.Vector3()), len = Math.max(sz.x, sz.y, sz.z) || 1;
+      gun.scale.setScalar(.4 / len); box.getCenter(sz); gun.position.copy(sz.multiplyScalar(-.4 / len));
+      const pivot = new THREE.Group(); pivot.add(gun); o.add(pivot);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(.15, .006, 8, 40), new THREE.MeshBasicMaterial({ color: fxCol(w.color, 2.5), transparent: true, opacity: .8 })); ring.rotation.x = Math.PI / 2; ring.position.y = -.1; o.add(ring);
+      o.position.copy(target); scene.add(o);
+      t = { o, pivot, wid: w.id, tgt: target.clone(), seen: performance.now(), n: 0 };
+      tags.set(id, t);
+    }
+    // 흔들림 줄이기: 새 측정값과 지난 목표를 섞되, 크게 벗어나면(사람이 움직임) 바로 따라가요
+    const jump = t.tgt.distanceTo(target);
+    t.tgt.lerp(target, jump > .9 ? 1 : t.n < 3 ? .6 : .35); t.n++;
+    t.seen = performance.now();
+  },
+  get zoom() { return xrOn ? 1 : zoom; },
+  aim(kind, z) { adsKind = kind; zoomT = xrOn ? 1 : z || 1; },
   setLook(yaw, pitch) { manualYaw = yaw; manualPitch = pitch; },
   setWeapon(w) {
     if (heldId === w.id) return;
@@ -465,6 +497,9 @@ const View3D = {
   render(t) {
     if (!active) return;
     const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now;
+    // 조준 배율
+    adsK += ((adsKind ? 1 : 0) - adsK) * Math.min(1, dt * 14);
+    if (!xrOn && Math.abs(zoomT - zoom) > .001) { zoom += (zoomT - zoom) * Math.min(1, dt * 12); if (Math.abs(zoomT - zoom) < .002) zoom = zoomT; applyZoom(); }
     // 시점
     if (xrOn) { useGyro = true; camera.updateMatrixWorld(true); } // AR이 카메라 위치·회전을 직접 줘요
     else if (ori.has) { useGyro = true; orientQuat(qTarget); qOri.slerp(qTarget, .5); camera.quaternion.copy(qOri); }
@@ -488,6 +523,12 @@ const View3D = {
         held.rotation.set(-s * .9 - padSY * .6, swingDir * s * .6 + padSX * .3, swingDir * s * .5 - padSX * (padSX > 0 ? 1.3 : .8));
         held.position.x += -swingDir * s * .12 + padSX * .04 - .07 - Math.max(0, padSX) * .06; held.position.y += padSY * .05 - .02;
       }
+      if (adsK > .001 && !melee) { // 조준: 총을 화면 가운데로 올려 눈높이에 맞춰요
+        const tx = 0, ty = -.115 + bob * .3 - rk * .1, tz = -.3 + kick * .025;
+        held.position.x += (tx - held.position.x) * adsK; held.position.y += (ty - held.position.y) * adsK; held.position.z += (tz - held.position.z) * adsK;
+        held.rotation.x *= 1 - adsK * .6; held.rotation.y *= 1 - adsK; held.rotation.z *= 1 - adsK * .7;
+      }
+      held.visible = !(adsK > .85 && (adsKind === 'scope' || adsKind === 'rail' || adsKind === 'acog'));
       const sp = held.getObjectByName('spin'); if (sp) sp.rotation.z += spinV * .6;
       held.children.forEach(ch => { if (ch.name === 'coil') ch.material.color.setScalar(1 + chargeK * 5); });
       const ar = held.getObjectByName('arrow'); if (ar) ar.position.z = (w.id === 'bow' ? -.18 : -.25) + chargeK * .12;
@@ -504,6 +545,14 @@ const View3D = {
       beamMesh.visible = true;
       if (Math.random() < .3) burst(to, w.color, 4, 1.5, .1, 300);
     } else if (beamMesh) beamMesh.visible = false;
+    // 상대 머리 위 무기
+    for (const [id, t] of tags) {
+      const age = now - t.seen;
+      if (age > 1500) { scene.remove(t.o); tags.delete(id); continue; }
+      t.o.position.lerp(t.tgt, Math.min(1, dt * 10));
+      t.pivot.rotation.y += dt * 1.4; t.pivot.position.y = Math.sin(now / 500) * .02;
+      const k = age > 900 ? 1 - (age - 900) / 600 : 1; t.o.scale.setScalar(Math.max(.01, k));
+    }
     // 이펙트 진행
     for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i], k = (now - f.t) / f.life; if (k >= 1) { f.o.removeFromParent(); fx.splice(i, 1); } else f.upd(k, dt); }
     if (xrOn) {

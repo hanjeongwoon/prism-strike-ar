@@ -153,3 +153,7 @@ button:disabled{opacity:.45;cursor:default}
 .sens{position:absolute;right:14px;bottom:calc(16px + min(44vw,180px) + 30px + env(safe-area-inset-bottom));min-height:36px;font-size:13px;padding:0 12px;background:#000a;border-color:#fff3}
 #s-game.xr{background:transparent}#s-game.xr #cam{display:none}
 .xropt{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mut);margin-bottom:8px}.xropt input{width:20px;height:20px;accent-color:var(--ac)}
+
+.aim{position:absolute;right:16px;bottom:calc(36px + min(30vw,120px) + env(safe-area-inset-bottom));width:min(30vw,120px);padding:10px 4px;border-radius:14px;background:#0009;border:2px solid #fff6;color:#fff;font-weight:700;font-size:13px;line-height:1.25}
+.aim.on{background:var(--y);border-color:#fff;color:#1a1405}
+.xh.ads{opacity:0}
