@@ -491,6 +491,87 @@ const ZERO = new THREE.Vector3(), xrOrigin = new THREE.Vector3();
 function muzzleWorld(out) { if (held) held.userData.muzzle.getWorldPosition(out); else out.set(0, -.3, -.5).applyQuaternion(camera.quaternion).add(camera.position); return out; }
 function aimPoint(dist, out) { return out.set(0, 0, -dist).applyQuaternion(camera.quaternion).add(camera.position); }
 
+
+// ---------- 맞은 자국: 실제 벽·바닥(AR 센서로 잰 표면)에 무기별 자국을 붙여 공간에 남겨요 ----------
+const MARK_MAX = 120, marks = [], markTexC = {};
+const MARK_OF = w => w.id === 'shotgun' ? 'shot' : w.id === 'launcher' ? 'scorch' : w.id === 'flame' ? 'soot' : w.id === 'freeze' ? 'frost' : w.id === 'tesla' ? 'burn'
+  : w.id === 'whip' ? 'lash' : w.fire === 'melee' ? 'slash' : w.id === 'disc' ? 'gouge' : w.fire === 'throw' || w.id === 'bow' || w.id === 'xbow' ? 'crack' : (w.dmg >= 40 || w.fire === 'charge') ? 'crater' : 'hole';
+const MARK_SIZE = { hole: [.06, .06], shot: [.34, .34], crater: [.16, .16], scorch: [.8, .8], soot: [.4, .4], frost: [.45, .45], burn: [.5, .5], slash: [.55, .12], lash: [.45, .07], gouge: [.22, .07], crack: [.14, .14] };
+const MARK_COOL = { hole: 900, shot: 900, crater: 2600, scorch: 2500, soot: 1800, frost: 1, burn: 1500, slash: 2200, lash: 900, gouge: 1200, crack: 600 };
+function markTex(kind, hot) {
+  const key = kind + (hot ? 'H' : ''); if (markTexC[key]) return markTexC[key];
+  const long = kind === 'slash' || kind === 'lash' || kind === 'gouge', Wc = 256, Hc = long ? 64 : 256, cv = document.createElement('canvas'); cv.width = Wc; cv.height = Hc;
+  const c = cv.getContext('2d'), cx = Wc / 2, cy = Hc / 2, R = Math.min(Wc, Hc) / 2;
+  const rg = (x, y, r0, r1, stops) => { const g = c.createRadialGradient(x, y, r0, x, y, r1); stops.forEach(([o, col]) => g.addColorStop(o, col)); return g; };
+  const hole = (x, y, r) => { // 총알 구멍: 그을린 테두리 + 깨진 가장자리 + 가운데 검은 구멍
+    if (hot) { c.fillStyle = rg(x, y, r * .3, r * 1.6, [[0, '#fff'], [.4, '#fffa'], [1, '#fff0']]); c.beginPath(); c.arc(x, y, r * 1.6, 0, 7); c.fill(); return; }
+    c.fillStyle = rg(x, y, r * .4, r * 2.2, [[0, 'rgba(20,16,12,.75)'], [.5, 'rgba(40,34,28,.35)'], [1, 'rgba(40,34,28,0)']]); c.beginPath(); c.arc(x, y, r * 2.2, 0, 7); c.fill();
+    c.strokeStyle = 'rgba(15,12,10,.6)'; c.lineWidth = Math.max(1, r * .12); for (let i = 0; i < 6; i++) { const a = Math.random() * 6.28, l = r * (1.2 + Math.random() * 1.2); c.beginPath(); c.moveTo(x + Math.cos(a) * r * .8, y + Math.sin(a) * r * .8); c.lineTo(x + Math.cos(a + .2) * l, y + Math.sin(a + .2) * l); c.stroke(); }
+    c.fillStyle = 'rgba(5,4,3,.95)'; c.beginPath(); for (let i = 0; i <= 10; i++) { const a = i / 10 * 6.28, rr = r * (.8 + Math.random() * .3); c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } c.fill();
+  };
+  const splat = (r, inner, outer) => { c.fillStyle = rg(cx, cy, 0, r, [[0, inner], [.55, outer], [1, 'rgba(0,0,0,0)']]); for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, d = Math.random() * r * .55, rr = r * (.25 + Math.random() * .3); c.beginPath(); c.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, rr, 0, 7); c.fill(); } };
+  if (kind === 'hole') hole(cx, cy, R * .28);
+  else if (kind === 'crack') { hole(cx, cy, R * .14); if (!hot) { c.strokeStyle = 'rgba(20,16,12,.55)'; c.lineWidth = 2; for (let i = 0; i < 7; i++) { let x = cx, y = cy, a = Math.random() * 6.28; c.beginPath(); c.moveTo(x, y); for (let k = 0; k < 4; k++) { a += (Math.random() - .5) * .9; x += Math.cos(a) * R * .2; y += Math.sin(a) * R * .2; c.lineTo(x, y); } c.stroke(); } } }
+  else if (kind === 'shot') { for (let i = 0; i < 9; i++) { const a = Math.random() * 6.28, d = Math.sqrt(Math.random()) * R * .72; hole(cx + Math.cos(a) * d, cy + Math.sin(a) * d, R * (.045 + Math.random() * .02)); } }
+  else if (kind === 'crater') { if (hot) { c.fillStyle = rg(cx, cy, R * .1, R * .9, [[0, '#fff'], [.5, '#fffc'], [1, '#fff0']]); c.fillRect(0, 0, Wc, Hc); } else { splat(R * .95, 'rgba(10,8,6,.85)', 'rgba(30,24,18,.45)'); hole(cx, cy, R * .22); } }
+  else if (kind === 'scorch') { if (hot) { c.fillStyle = rg(cx, cy, 0, R, [[0, '#fff'], [.6, '#fff8'], [1, '#fff0']]); c.fillRect(0, 0, Wc, Hc); } else { splat(R, 'rgba(8,6,4,.9)', 'rgba(25,20,15,.5)'); c.strokeStyle = 'rgba(10,8,6,.5)'; c.lineWidth = 3; for (let i = 0; i < 18; i++) { const a = i / 18 * 6.28 + Math.random() * .2, l = R * (.6 + Math.random() * .38); c.beginPath(); c.moveTo(cx + Math.cos(a) * R * .3, cy + Math.sin(a) * R * .3); c.lineTo(cx + Math.cos(a) * l, cy + Math.sin(a) * l); c.stroke(); } } }
+  else if (kind === 'soot') { if (hot) { for (let i = 0; i < 12; i++) { const x = cx + (Math.random() - .5) * R, y = cy + (Math.random() - .5) * R; c.fillStyle = rg(x, y, 0, R * .25, [[0, '#fff'], [1, '#fff0']]); c.beginPath(); c.arc(x, y, R * .25, 0, 7); c.fill(); } } else splat(R * .95, 'rgba(12,10,8,.7)', 'rgba(30,26,22,.35)'); }
+  else if (kind === 'frost') { // 서리: 가운데 얼음 + 바깥으로 뻗는 얼음 결정
+    c.fillStyle = rg(cx, cy, 0, R * .5, [[0, 'rgba(235,250,255,.85)'], [1, 'rgba(200,240,255,0)']]); c.beginPath(); c.arc(cx, cy, R * .5, 0, 7); c.fill();
+    c.strokeStyle = 'rgba(230,248,255,.85)'; c.lineCap = 'round';
+    const br = (x, y, a, l, wd, dep) => { if (dep > 3 || l < 4) return; const x2 = x + Math.cos(a) * l, y2 = y + Math.sin(a) * l; c.lineWidth = wd; c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke(); for (let k = 1; k <= 3; k++) { const t = k / 4, bx = x + (x2 - x) * t, by = y + (y2 - y) * t; br(bx, by, a + .9, l * .35, wd * .6, dep + 1); br(bx, by, a - .9, l * .35, wd * .6, dep + 1); } };
+    for (let i = 0; i < 6; i++) br(cx, cy, i / 6 * 6.28 + Math.random() * .3, R * (.6 + Math.random() * .3), 3, 0);
+  }
+  else if (kind === 'burn') { // 번개 탄 자국: 나뭇가지처럼 갈라진 그을음 (리히텐베르크 무늬)
+    c.strokeStyle = hot ? '#fff' : 'rgba(15,10,20,.75)'; c.lineCap = 'round';
+    const br = (x, y, a, l, wd, dep) => { if (dep > 5 || wd < .4) return; let px = x, py = y; c.lineWidth = wd; c.beginPath(); c.moveTo(px, py); const n = 5; for (let k = 0; k < n; k++) { a += (Math.random() - .5) * .8; px += Math.cos(a) * l / n; py += Math.sin(a) * l / n; c.lineTo(px, py); } c.stroke(); const m = 1 + (Math.random() < .6); for (let k = 0; k < m; k++) br(px, py, a + (Math.random() - .5) * 1.4, l * .7, wd * .62, dep + 1); };
+    for (let i = 0; i < 5; i++) br(cx, cy, i / 5 * 6.28 + Math.random(), R * .32, 4, 0);
+    if (!hot) { c.fillStyle = rg(cx, cy, 0, R * .2, [[0, 'rgba(10,8,14,.9)'], [1, 'rgba(10,8,14,0)']]); c.beginPath(); c.arc(cx, cy, R * .2, 0, 7); c.fill(); }
+  }
+  else { // 베인 자국 (광선검·창), 채찍 자국, 원반 긁힌 자국: 가운데가 깊고 양끝이 가늘어요
+    const g = c.createLinearGradient(0, 0, Wc, 0); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.15, hot ? '#fff' : 'rgba(12,9,7,.8)'); g.addColorStop(.85, hot ? '#fff' : 'rgba(12,9,7,.8)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.beginPath(); c.moveTo(0, cy); c.quadraticCurveTo(cx, cy - Hc * .42, Wc, cy); c.quadraticCurveTo(cx, cy + Hc * .42, 0, cy); c.fill();
+    if (!hot && kind !== 'lash') { c.fillStyle = 'rgba(30,24,18,.35)'; c.fillRect(Wc * .1, cy - Hc * .45, Wc * .8, Hc * .9); }
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return markTexC[key] = t;
+}
+let hitP = null, hitN = null;
+// 화면 가운데가 가리키는 실제 표면: 위치, 바깥쪽 방향(법선), 거리
+function surfaceHit() {
+  camera.updateMatrixWorld(); const cp = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld), dir = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
+  if (xrOn) {
+    const si = View3D.surfaceInfo(); if (!si.d) return null;
+    if (hitP && performance.now() - hitT < 400 && Math.abs(hitD - si.d) < si.d * .35) return { p: hitP.clone(), n: hitN.clone(), d: hitD, dir };
+    const p = cp.clone().addScaledVector(dir, si.d);
+    // 깊이 지도로 표면 기울기 구하기: 조준점 주변 네 점을 공간에 찍어 두 방향의 차이를 외적
+    let n = null; const pt = (sx, sy) => { const d = View3D.depthIn(sx - .03, sy - .03, sx + .03, sy + .03); if (!d) return null; const r = new THREE.Vector3(sx * 2 - 1, 1 - sy * 2, .5).unproject(camera).sub(cp).normalize(); return cp.clone().addScaledVector(r, d / Math.max(.3, -r.dot(new THREE.Vector3(0, 0, 1).transformDirection(camera.matrixWorld)))); };
+    const L = pt(.42, .5), Rr = pt(.58, .5), U = pt(.5, .42), D = pt(.5, .58);
+    if (L && Rr && U && D) { n = new THREE.Vector3().crossVectors(Rr.sub(L), U.sub(D)).normalize(); if (n.dot(dir) > 0) n.negate(); if (!isFinite(n.x) || n.dot(dir) > -.2) n = null; }
+    return { p, n: n || dir.clone().negate(), d: si.d, dir };
+  }
+  if (dir.y < -.04) { const t = (-1.6 - cp.y) / dir.y; if (t < 40) return { p: cp.clone().addScaledVector(dir, t), n: new THREE.Vector3(0, 1, 0), d: t, dir }; } // 화면 모드: 바닥
+  return null;
+}
+function addMark(kind, s, color, rot = Math.random() * 6.28) {
+  const [w, h] = MARK_SIZE[kind], geo = new THREE.PlaneGeometry(w, h), g = new THREE.Group();
+  g.position.copy(s.p).addScaledVector(s.n, .003 + marks.length * .00002); g.lookAt(tmpV.copy(g.position).add(s.n)); g.rotateZ(rot);
+  const dark = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: markTex(kind, false), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false }));
+  g.add(dark);
+  let hot = null; if (MARK_COOL[kind] > 1) { hot = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: markTex(kind, true), color: fxCol(color, 2.4), transparent: true, depthWrite: false, blending: fxBlend(), polygonOffset: true, polygonOffsetFactor: -3, toneMapped: false })); hot.position.z = .001; g.add(hot); }
+  scene.add(g); marks.push({ g, hot, t0: performance.now(), cool: MARK_COOL[kind] });
+  while (marks.length > MARK_MAX) { const m = marks.shift(); m.g.removeFromParent(); m.g.traverse(o => o.material?.dispose?.()); }
+}
+function addStuck(w, s) { // 표창·쿠나이·화살은 벽에 꽂힌 채로 남아요
+  const g = new THREE.Group(); let o;
+  if (w.id === 'bow' || w.id === 'xbow') { o = new THREE.Group(); o.add(mesh(cyl(.004, .004, w.id === 'xbow' ? .36 : .62, 8), new THREE.MeshBasicMaterial({ color: 0xdfe8ee }), 0, 0, w.id === 'xbow' ? -.18 : -.31, Math.PI / 2)); for (let i = 0; i < 3; i++) { const f = mesh(new THREE.PlaneGeometry(.05, .02), new THREE.MeshBasicMaterial({ color: fxCol(w.color, 2), side: THREE.DoubleSide }), 0, 0, -.02); f.rotation.z = i * 2.09; f.rotation.y = Math.PI / 2; o.add(f); }
+    g.add(o); g.position.copy(s.p).addScaledVector(s.dir, -(w.id === 'xbow' ? .32 : .58)); g.lookAt(tmpV.copy(g.position).addScaledVector(s.dir, -1)); }
+  else { o = throwModel(w); if (w.id === 'shuriken') o.rotation.x = Math.PI / 2; g.add(o); g.position.copy(s.p).addScaledVector(s.n, w.id === 'kunai' ? .05 : .035); g.lookAt(tmpV.copy(g.position).add(s.n)); g.rotateZ(Math.random() * 6.28); }
+  scene.add(g); marks.push({ g, hot: null, t0: performance.now(), cool: 1 });
+  while (marks.length > MARK_MAX) { const m = marks.shift(); m.g.removeFromParent(); }
+}
+function updateMarks(now) { for (const m of marks) if (m.hot) { const k = (now - m.t0) / m.cool; if (k >= 1) { m.hot.visible = false; m.hot = null; } else m.hot.material.opacity = 1 - k * k; } }
+let beamMarkT = 0;
+
 // ---------- AR 스코프 확대: 휴대폰 카메라 영상(camera-access)과 3D를 배율만큼 키워 스코프 원 안에 그려요 ----------
 const SCOPE_R = { scope: .46, rail: .46, acog: .34, xbow: .3 };
 const camTex = new THREE.Texture();
@@ -551,6 +632,7 @@ function hitXR(info) {
     const r = info.frame.getHitTestResults(hitSrc); if (!r.length) return;
     const p = r[0].getPose(renderer.xr.getReferenceSpace())?.transform.position, c = info.view.transform.position; if (!p) return;
     const d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z); hitD = hitT && performance.now() - hitT < 300 ? hitD * .5 + d * .5 : d; hitT = performance.now();
+    const o = r[0].getPose(renderer.xr.getReferenceSpace()).transform.orientation; hitP = new THREE.Vector3(p.x, p.y, p.z); hitN = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(o.x, o.y, o.z, o.w)).normalize();
   } catch { }
 }
 function depthXR(info) {
@@ -701,7 +783,7 @@ const View3D = {
     video.addEventListener('loadedmetadata', fitVideo);
     useGyro = false; ori.has = false;
   },
-  stop() { ropeFree(); [flamePool, mistPool].forEach(P => P?.age.fill(1e9)); beamTo = 0; for (const [, t] of tags) scene.remove(t.o); tags.clear(); zoom = zoomT = 1; adsKind = null; adsK = 0; if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
+  stop() { ropeFree(); View3D.clearMarks(); [flamePool, mistPool].forEach(P => P?.age.fill(1e9)); beamTo = 0; for (const [, t] of tags) scene.remove(t.o); tags.clear(); zoom = zoomT = 1; adsKind = null; adsK = 0; if (xrSession) { try { xrSession.end(); } catch { } } active = false; canvas.style.display = 'none'; for (const [, o] of droneMeshes) scene.remove(o); droneMeshes.clear(); fx.splice(0).forEach(f => f.o.removeFromParent()); if (vtex) { vtex.dispose(); vtex = null; } },
   get xrOk() { return xrOk; },
   get xrWhy() { return xrWhy; },
   xrErr: '',
@@ -824,6 +906,19 @@ const View3D = {
     if (big) bolt(from, to, w.color, .01, 160);
     flash(muzzleWorld(new THREE.Vector3()), w.color, big ? .035 : .022, 70);
   },
+  // 빗나간 탄이 실제 표면에 남기는 자국 (명중한 경우엔 부르지 않아요)
+  mark(w) {
+    const s = surfaceHit(); if (!s) return;
+    const melee = w.fire === 'melee', maxD = melee ? (w.id === 'whip' ? 2.2 : 1.6) : w.range + 1; if (s.d > maxD) return;
+    const kind = MARK_OF(w), stuck = ['shuriken', 'kunai', 'bow', 'xbow'].includes(w.id);
+    const delay = w.fire === 'throw' ? (w.id === 'disc' ? Math.max(250, s.d / w.speed * 1000) : s.d / w.speed * 1000) : w.id === 'bow' || w.id === 'xbow' ? Math.max(180, s.d / 45 * 1000) : 0;
+    const rot = melee ? Math.atan2(-padVY, padVX) || (swingDir > 0 ? .3 : -.3) : undefined;
+    const go = () => { addMark(kind, s, w.color, rot); if (stuck) addStuck(w, s); };
+    delay ? setTimeout(go, delay) : go();
+  },
+  markBeam(w) { const t = performance.now(); if (t - beamMarkT < (w.id === 'flame' ? 160 : 260)) return; beamMarkT = t; const s = surfaceHit(); if (s && s.d <= w.range + .5) { s.p.add(new THREE.Vector3(rnd(-.06, .06), rnd(-.06, .06), rnd(-.06, .06))); addMark(MARK_OF(w), s, w.color); } },
+  get markN() { return marks.length; },
+  clearMarks() { marks.splice(0).forEach(m => m.g.removeFromParent()); },
   melee(w, dir) { if (!padOn) swing = 1; swingDir = dir ? Math.sign(dir) || 1 : -swingDir; }, // 컨트롤러를 쓰는 중엔 정해진 휘두르기 동작 없이 손 움직임만
   pad(x, y, on, sens = 1) { padX = x * sens; padY = y * sens; padOn = on; },
   throwIt(w, dist, ms) {
@@ -971,7 +1066,7 @@ const View3D = {
       const hd = held.getObjectByName('held'); if (hd) { hd.visible = throwHide < .5 && now > discOut; hd.rotation.z += .02; }
     }
     // 지속 무기: 화염 / 냉기 / 번개
-    updateSpecial(dt, now);
+    updateSpecial(dt, now); updateMarks(now);
     // 상대 머리 위 무기
     for (const [id, t] of tags) {
       const age = now - t.seen;

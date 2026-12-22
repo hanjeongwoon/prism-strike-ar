@@ -1049,6 +1049,7 @@ const Game = {
     else if (v) { } // 3D 화면에서는 3D 총알만 (2D 선이 화면 구석에서 따로 나가지 않게)
     else if (w.fire === 'throw') this.fx.push({ k: 'proj', t, life: inRange ? tg.dist / w.speed * 1000 : 450, c: w.color, w: w.id });
     else if (w.fire !== 'melee') this.fx.push({ k: 'tracer', t, life: 110, c: w.color });
+    if (v?.mark && !(inRange && !wall)) v.mark(w); // 아무도 안 맞았으면 실제 벽·바닥에 자국
     if (wall && inRange) { if (w.fire !== 'melee' && w.fire !== 'throw') V3()?.impact(wall, '#cfd8dc'); this.float('장애물에 막혔어요', '#cfd8dc'); return; }
     if (!inRange) { if (tg && w.fire === 'melee') this.float('너무 멀어요', '#fff'); else if (tg) this.float('사거리 밖', '#fff'); return; }
     const delay = w.fire === 'throw' ? tg.dist / w.speed * 1000 : 0;
@@ -1056,7 +1057,7 @@ const Game = {
   },
   beamTick(w) {
     const tg = this.target(w), hit = tg && tg.dist <= this.reach(w) && !this.blocked(tg.dist);
-    V3()?.beamHit(hit ? tg.dist : 0);
+    V3()?.beamHit(hit ? tg.dist : 0); if (!hit) V3()?.markBeam?.(w);
     if (hit) this.land(w, tg, w.dps / 10, 0, true);
   },
   land(w, tg, dmg, delay, quiet) {
